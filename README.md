@@ -43,7 +43,7 @@ Re-measure anything headlessly with `node tools/bench.js search 3 20` or `node t
    `metrics.json`, `last.pt`, and `2048.html` with the net bundled.
 
 Or start it from your own machine with `tools/kaggle_push.sh` (Linux/macOS) or `tools\kaggle_push.ps1` (PowerShell).
-Both need `pip install kaggle`, `KAGGLE_USERNAME` and an API token or key.
+Both need `pip install kaggle` and a one-time `kaggle auth login`.
 
 Locally (any machine with torch): `python -m ai2048.train --out runs/a --hours 1` then
 `python -m ai2048.evaluate runs/a/model.json --games 200 [--lookahead]`.
