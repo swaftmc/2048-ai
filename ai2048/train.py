@@ -1,10 +1,11 @@
 """Batched afterstate TD learning.
 
 Thousands of games run in lock-step on one device. Every env step each game moves once, and
-the transition (previous afterstate, board it led to) goes into a replay buffer. A training
+n-step transitions (afterstate, score over the next n-1 moves, board n moves later) go into a
+replay buffer. A training
 step regresses V(afterstate) onto
 
-    target = max over legal a of  [ reward(a)/scale + V_ema(afterstate(a)) ]     (0 if dead)
+    target = score_of_next_n-1_moves + max over legal a of  [ reward(a)/scale + V_ema(afterstate(a)) ]     (0 if dead)
 
 computed from the *next* board with a slow EMA copy of the network. The EMA net also plays the
 games, so acting and targets agree. Every sample is randomly flipped/rotated (2048 is
@@ -45,6 +46,7 @@ class TrainConfig:
     lr_warmup_updates: int = 500
     ema: float = 0.005  # per-update EMA rate of the acting/target net
     reward_scale: float = 1000.0
+    nstep: int = 10  # moves of real score in each TD target before bootstrapping
     gamma: float = 1.0  # per-move discount; <1 bounds the values and steadies bootstrapping
     epsilon: float = 0.0  # probability of a random legal move (0 = pure greedy)
     huber: float = 1.0
@@ -60,25 +62,67 @@ class TrainConfig:
     debug: bool = False  # extra diagnostics in every log line
 
 
+class NStep:
+    """Turns the stream of moves into n-step transitions (afterstate, return, later board).
+
+    target(a_t) = r_{t+1} + ... + gamma^(n-2) r_{t+n-1} + gamma^(n-1) * best_q(s_{t+n})
+
+    With 1-step targets future score creeps back one move per target-net refresh; n-step carries it
+    n moves at once. A game that dies early flushes everything pending against its dead board
+    (best_q = 0). One slot per step of the window, reused as a ring.
+    """
+
+    def __init__(self, n: int, games: int, gamma: float, device):
+        self.n, self.gamma, self.t = n, gamma, 0
+        self.after = torch.zeros(n, games, 16, dtype=torch.uint8, device=device)
+        self.ret = torch.zeros(n, games, device=device)
+        self.valid = torch.zeros(n, games, dtype=torch.bool, device=device)
+        self.slots = torch.arange(n, device=device)
+
+    def step(self, board, reward, after, dead):
+        """board: s_t; reward, after: of the move made on s_t (ignored where dead).
+
+        Returns (prev, ret, next, disc) rows that are complete: target = ret + disc * best_q(next)."""
+        age = (self.t - self.slots) % self.n
+        age[age == 0] = self.n  # this step's slot still holds the entry from n steps ago
+        emit = self.valid & ((age == self.n)[:, None] | dead[None, :])
+        slot, game = emit.nonzero(as_tuple=True)
+        disc = self.gamma ** (age[slot] - 1).float()
+        out = (self.after[slot, game], self.ret[slot, game], board[game], disc)
+        self.valid &= ~emit
+        # the move made now counts towards every older pending entry
+        self.ret += self.gamma ** (age - 1).float()[:, None] * reward[None, :] * self.valid
+        j = self.t % self.n
+        self.after[j] = after.to(torch.uint8)
+        self.ret[j] = 0
+        self.valid[j] = ~dead
+        self.t += 1
+        return out
+
+
 class Replay:
-    """Fixed-size ring buffer of (afterstate, next board) pairs, kept on the device as uint8."""
+    """Fixed-size ring buffer of n-step transitions, kept on the device."""
 
     def __init__(self, capacity: int, device):
         self.prev = torch.zeros(capacity, 16, dtype=torch.uint8, device=device)
         self.next = torch.zeros(capacity, 16, dtype=torch.uint8, device=device)
+        self.ret = torch.zeros(capacity, device=device)
+        self.disc = torch.zeros(capacity, device=device)
         self.cap, self.size, self.pos = capacity, 0, 0
 
-    def add(self, prev: torch.Tensor, nxt: torch.Tensor):
+    def add(self, prev: torch.Tensor, ret: torch.Tensor, nxt: torch.Tensor, disc: torch.Tensor):
         n = prev.shape[0]
         idx = (self.pos + torch.arange(n, device=prev.device)) % self.cap
         self.prev[idx] = prev.to(torch.uint8)
         self.next[idx] = nxt.to(torch.uint8)
+        self.ret[idx] = ret
+        self.disc[idx] = disc
         self.pos = (self.pos + n) % self.cap
         self.size = min(self.size + n, self.cap)
 
     def sample(self, k: int, gen: torch.Generator):
         i = torch.randint(0, self.size, (k,), device=self.prev.device, generator=gen)
-        return self.prev[i], self.next[i]
+        return self.prev[i], self.ret[i], self.next[i], self.disc[i]
 
 
 def lr_at(cfg: TrainConfig, progress: float, updates: int) -> float:
@@ -125,8 +169,7 @@ def train(cfg: TrainConfig, out_dir: str, resume: bool = True, device: str | Non
 
     buf = Replay(cfg.buffer, dev)
     boards = game.new_boards(cfg.games)
-    prev_after = torch.zeros_like(boards)
-    has_prev = torch.zeros(cfg.games, dtype=torch.bool, device=dev)
+    nstep = NStep(cfg.nstep, cfg.games, cfg.gamma, dev)
     ep_score = torch.zeros(cfg.games, dtype=torch.float64, device=dev)
     recent_score, recent_tile = deque(maxlen=500), deque(maxlen=500)
     ar = torch.arange(cfg.games, device=dev)
@@ -170,14 +213,13 @@ def train(cfg: TrainConfig, out_dir: str, resume: bool = True, device: str | Non
                 act = torch.where(torch.rand(cfg.games, device=dev, generator=gen) < cfg.epsilon, rnd, act)
             dead = ~legal.any(1)
 
-            # previous afterstate -> this board (target is 0 if this board is dead)
-            if has_prev.any():
-                buf.add(prev_after[has_prev], boards[has_prev])
-            ep_score += torch.where(dead, torch.zeros_like(reward[:, 0]), reward[ar, act]).double()
+            move_reward = torch.where(dead, torch.zeros_like(reward[:, 0]), reward[ar, act])
+            ep_score += move_reward.double()
             chosen = after[ar, act]
-            prev_after = chosen
+            done = nstep.step(boards, move_reward / cfg.reward_scale, chosen, dead)
+            if done[0].shape[0]:
+                buf.add(*done)
             boards = game.spawn(chosen)
-            has_prev = ~dead
             if dead.any():
                 fin = dead.nonzero().squeeze(1)
                 recent_score.extend(ep_score[fin].tolist())
@@ -195,11 +237,11 @@ def train(cfg: TrainConfig, out_dir: str, resume: bool = True, device: str | Non
         # ---- 2. gradient steps
         if buf.size >= cfg.warmup:
             for _ in range(cfg.updates_per_step):
-                p, nx = buf.sample(cfg.batch, gen)
+                p, ret, nx, disc = buf.sample(cfg.batch, gen)
                 sid = torch.randint(0, 8, (cfg.batch,), device=dev, generator=gen)
                 p, nx = apply_sym(p, sid, perms), apply_sym(nx, sid, perms)
                 with torch.no_grad():
-                    target = target_values(nx)
+                    target = ret + disc * target_values(nx)
                 lr = lr_at(cfg, progress, st["updates"])
                 for g in opt.param_groups:
                     g["lr"] = lr
@@ -290,6 +332,7 @@ def main(argv=None):
     ap.add_argument("--lr", type=float, default=5e-4)
     ap.add_argument("--lr-final", type=float, default=2e-5)
     ap.add_argument("--ema", type=float, default=0.005)
+    ap.add_argument("--nstep", type=int, default=10)
     ap.add_argument("--gamma", type=float, default=1.0)
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--epsilon", type=float, default=0.0)
@@ -309,7 +352,7 @@ def main(argv=None):
     cfg = TrainConfig(
         net=NetConfig(a.width, a.blocks, a.hidden), games=a.games, batch=a.batch,
         updates_per_step=a.updates_per_step, buffer=a.buffer, warmup=a.warmup, lr=a.lr,
-        lr_final=a.lr_final, ema=a.ema, gamma=a.gamma, epsilon=a.epsilon, hours=a.hours, steps=a.steps,
+        lr_final=a.lr_final, ema=a.ema, gamma=a.gamma, nstep=a.nstep, epsilon=a.epsilon, hours=a.hours, steps=a.steps,
         eval_every_min=a.eval_every_min, eval_games=a.eval_games,
         final_eval_games=a.final_eval_games, amp=not a.no_amp, seed=a.seed, debug=a.debug)
     train(cfg, a.out, resume=not a.no_resume, device=a.device)

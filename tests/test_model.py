@@ -88,3 +88,29 @@ def test_lookahead_matches_bruteforce():
                             best = v if best is None else max(best, v)
                     ev += p / len(empt) * (best or 0.0)
             assert abs(q[i, d].item() - (r1 / 1000.0 + 0.9 * ev)) < 1e-4
+
+
+def test_nstep_returns_match_bruteforce():
+    import random
+    from ai2048.train import NStep
+    rnd, n, gamma, T, G = random.Random(0), 4, 0.9, 60, 5
+    ns = NStep(n, G, gamma, "cpu")
+    dead = [[rnd.random() < 0.08 for _ in range(G)] for _ in range(T)]
+    rew = [[0.0 if dead[t][g] else float(rnd.randint(0, 9)) for g in range(G)] for t in range(T)]
+    got = {}
+    for t in range(T):
+        # tag boards with the time step so each emitted row can be identified
+        board = torch.tensor([[t, g] + [0] * 14 for g in range(G)], dtype=torch.uint8)
+        prev, ret, nxt, disc = ns.step(board, torch.tensor(rew[t]), board, torch.tensor(dead[t]))
+        for p, r, x, d in zip(prev.tolist(), ret.tolist(), nxt.tolist(), disc.tolist()):
+            assert p[1] == x[1] and (p[0], p[1]) not in got
+            got[(p[0], p[1])] = (r, x[0], d)
+    for g in range(G):
+        for t in range(T - n):
+            if dead[t][g]:
+                assert (t, g) not in got
+                continue
+            end = next((t + k for k in range(1, n) if dead[t + k][g]), t + n)
+            r = sum(gamma ** (k - 1) * rew[t + k][g] for k in range(1, end - t))
+            want_r, want_end, want_d = got[(t, g)]
+            assert want_end == end and abs(want_r - r) < 1e-4 and abs(want_d - gamma ** (end - t - 1)) < 1e-6
