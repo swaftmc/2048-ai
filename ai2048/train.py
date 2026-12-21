@@ -57,6 +57,7 @@ class TrainConfig:
     checkpoint_every_min: float = 5.0
     amp: bool = True  # fp16 autocast on CUDA
     seed: int = 0
+    debug: bool = False  # extra diagnostics in every log line
 
 
 class Replay:
@@ -134,6 +135,7 @@ def train(cfg: TrainConfig, out_dir: str, resume: bool = True, device: str | Non
     metrics_log: list[dict] = []
     loss_ema = None
     best_mean = -1.0
+    dbg = {"pred": 0.0, "tgt": 0.0, "tmax": 0.0, "gn": 0.0, "n": 0, "t_env": 0.0, "t_train": 0.0}
 
     def save_ckpt():
         torch.save({"net": net.state_dict(), "ema": ema.state_dict(), "opt": opt.state_dict(),
@@ -156,6 +158,7 @@ def train(cfg: TrainConfig, out_dir: str, resume: bool = True, device: str | Non
         if progress >= 1.0:
             break
 
+        t_a = time.time()
         # ---- 1. every game takes one move
         with torch.no_grad():
             after, reward, legal = game.afterstates(boards)
@@ -183,6 +186,11 @@ def train(cfg: TrainConfig, out_dir: str, resume: bool = True, device: str | Non
                 ep_score[fin] = 0
                 boards[fin] = game.new_boards(int(fin.numel()), boards.dtype)
         st["env_steps"] += 1
+        if cfg.debug:
+            if dev.type == "cuda":
+                torch.cuda.synchronize()
+            dbg["t_env"] += time.time() - t_a
+            t_b = time.time()
 
         # ---- 2. gradient steps
         if buf.size >= cfg.warmup:
@@ -201,20 +209,27 @@ def train(cfg: TrainConfig, out_dir: str, resume: bool = True, device: str | Non
                 opt.zero_grad(set_to_none=True)
                 scaler.scale(loss).backward()
                 scaler.unscale_(opt)
-                torch.nn.utils.clip_grad_norm_(net.parameters(), cfg.grad_clip)
+                gn = torch.nn.utils.clip_grad_norm_(net.parameters(), cfg.grad_clip)
                 scaler.step(opt)
                 scaler.update()
                 with torch.no_grad():
                     for pe, pn in zip(ema.parameters(), net.parameters()):
                         pe.lerp_(pn, cfg.ema)
                 st["updates"] += 1
+                if cfg.debug and st["updates"] % 20 == 0:
+                    dbg["pred"] += pred.float().mean().item(); dbg["tgt"] += target.mean().item()
+                    dbg["tmax"] = max(dbg["tmax"], target.max().item()); dbg["gn"] += float(gn); dbg["n"] += 1
                 if st["updates"] % 20 == 0:
                     lv = loss.item()
                     loss_ema = lv if loss_ema is None else 0.98 * loss_ema + 0.02 * lv
 
+        if cfg.debug and buf.size >= cfg.warmup:
+            if dev.type == "cuda":
+                torch.cuda.synchronize()
+            dbg["t_train"] += time.time() - t_b
         now = time.time()
         # ---- 3. logging / eval / checkpoint
-        if now - t_log > 30:
+        if now - t_log > (10 if cfg.debug else 30):
             sps = (st["env_steps"] - steps_at_log) / (now - t_log)
             ms = sum(recent_score) / max(len(recent_score), 1)
             eta = (budget - st["elapsed"]) / 60 if budget > 0 else (total_steps - st["env_steps"]) / max(sps, 1e-9) / 60
@@ -222,6 +237,13 @@ def train(cfg: TrainConfig, out_dir: str, resume: bool = True, device: str | Non
                 f"loss {loss_ema or 0:.4f} lr {lr_at(cfg, progress, st['updates']):.1e} "
                 f"games/s {sps * cfg.games:,.0f} | train score {ms:,.0f} {tile_hist(list(recent_tile))} "
                 f"| eta {eta:.0f}m")
+            if cfg.debug:
+                k = max(dbg["n"], 1)
+                mem = f" gpu_mem {torch.cuda.max_memory_allocated() / 2**30:.2f}GB" if dev.type == "cuda" else ""
+                log(f"  [debug] V_pred {dbg['pred'] / k:.3f} target {dbg['tgt'] / k:.3f} (max {dbg['tmax']:.2f}) "
+                    f"grad_norm {dbg['gn'] / k:.3f} buffer {buf.size:,} episodes {st['episodes']:,} "
+                    f"time env {dbg['t_env']:.0f}s train {dbg['t_train']:.0f}s{mem}")
+                dbg.update(pred=0.0, tgt=0.0, tmax=0.0, gn=0.0, n=0)
             t_log, steps_at_log = now, st["env_steps"]
         if cfg.eval_every_min > 0 and st["elapsed"] - st["last_eval"] > cfg.eval_every_min * 60:
             st["last_eval"] = st["elapsed"]
@@ -274,6 +296,7 @@ def main(argv=None):
     ap.add_argument("--eval-every-min", type=float, default=20.0)
     ap.add_argument("--eval-games", type=int, default=256)
     ap.add_argument("--final-eval-games", type=int, default=1000)
+    ap.add_argument("--debug", action="store_true", help="extra diagnostics in the log")
     ap.add_argument("--no-amp", action="store_true")
     ap.add_argument("--no-resume", action="store_true")
     ap.add_argument("--seed", type=int, default=0)
@@ -288,7 +311,7 @@ def main(argv=None):
         updates_per_step=a.updates_per_step, buffer=a.buffer, warmup=a.warmup, lr=a.lr,
         lr_final=a.lr_final, ema=a.ema, gamma=a.gamma, epsilon=a.epsilon, hours=a.hours, steps=a.steps,
         eval_every_min=a.eval_every_min, eval_games=a.eval_games,
-        final_eval_games=a.final_eval_games, amp=not a.no_amp, seed=a.seed)
+        final_eval_games=a.final_eval_games, amp=not a.no_amp, seed=a.seed, debug=a.debug)
     train(cfg, a.out, resume=not a.no_resume, device=a.device)
 
 
