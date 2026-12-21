@@ -46,7 +46,7 @@ class TrainConfig:
     lr_warmup_updates: int = 500
     ema: float = 0.005  # per-update EMA rate of the acting/target net
     reward_scale: float = 1000.0
-    nstep: int = 10  # moves of real score in each TD target before bootstrapping
+    nstep: int = 20  # moves of real score in each TD target before bootstrapping
     gamma: float = 1.0  # per-move discount; <1 bounds the values and steadies bootstrapping
     epsilon: float = 0.0  # probability of a random legal move (0 = pure greedy)
     huber: float = 1.0
@@ -332,7 +332,7 @@ def main(argv=None):
     ap.add_argument("--lr", type=float, default=5e-4)
     ap.add_argument("--lr-final", type=float, default=2e-5)
     ap.add_argument("--ema", type=float, default=0.005)
-    ap.add_argument("--nstep", type=int, default=10)
+    ap.add_argument("--nstep", type=int, default=20)
     ap.add_argument("--gamma", type=float, default=1.0)
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--epsilon", type=float, default=0.0)

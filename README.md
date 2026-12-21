@@ -29,7 +29,7 @@ Re-measure anything headlessly with `node tools/bench.js search 3 20` or `node t
   Default 64ch x 3 blocks (0.5M params); the notebook uses 128ch x 4 blocks.
 * Training (`ai2048/train.py`): thousands of games advance in lock-step on the GPU (the rules are
   65k-entry lookup tables applied with gathers, `ai2048/game.py`). Transitions go in a replay buffer;
-  targets are 10-step returns (`--nstep`) bootstrapped from a slow EMA copy of the net, which also plays the games. Samples are randomly
+  targets are 20-step returns (`--nstep`) bootstrapped from a slow EMA copy of the net, which also plays the games. Samples are randomly
   rotated/flipped (8x data). Time-budgeted cosine LR, fp16 on CUDA, resumable checkpoints, and the
   best periodic eval is kept as `best_model.json` because TD can wobble.
 * Inference: 1-ply greedy in the browser; in Python `--lookahead` adds a 2-ply expectimax over the net.
