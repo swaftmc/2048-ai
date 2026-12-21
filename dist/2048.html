@@ -2,498 +2,699 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>2048 - linear model agent</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>2048 + AI</title>
 <style>
-  :root {
-    --bg: #1a1a1e; --panel: #24242a; --line: #35353d; --text: #e9e9ef; --muted: #9a9aa8;
-    --accent: #7c6cf0;
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; padding: 24px; background: var(--bg); color: var(--text);
-         font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-  h1 { font-size: 18px; margin: 0 0 4px; letter-spacing: .2px; }
-  .sub { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
-  .wrap { display: flex; gap: 22px; flex-wrap: wrap; align-items: flex-start; max-width: 940px; }
-  #board { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; width: 400px;
-           padding: 10px; background: var(--panel); border-radius: 14px; }
-  .cell { aspect-ratio: 1; border-radius: 8px; background: #2e2e36; display: flex;
-          align-items: center; justify-content: center; font-weight: 700; font-size: 30px;
-          color: #f7f7fb; }
-  .panel { background: var(--panel); border-radius: 14px; padding: 16px; min-width: 250px; }
-  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
-  button, select, input { background: #32323c; color: var(--text); border: 1px solid var(--line);
-                   border-radius: 8px; padding: 7px 12px; font: inherit; cursor: pointer; }
-  button:hover, select:hover { border-color: var(--accent); }
-  button.primary { background: var(--accent); border-color: var(--accent); }
-  label { color: var(--muted); font-size: 12px; }
-  .stats { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin-top: 6px; }
-  .stats b { font-variant-numeric: tabular-nums; }
-  .k { color: var(--muted); }
-  #log { margin-top: 12px; font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted);
-         max-height: 190px; overflow: auto; white-space: pre-wrap; }
-  .v2{background:#eee4da;color:#776e65}.v4{background:#ede0c8;color:#776e65}
-  .v8{background:#f2b179;color:#fff}.v16{background:#f59563;color:#fff}
-  .v32{background:#f67c5f;color:#fff}.v64{background:#f65e3b;color:#fff}
-  .v128{background:#edcf72;color:#fff}.v256{background:#edcc61;color:#fff}
-  .v512{background:#edc850;color:#fff}.v1024{background:#ecc53b;color:#fff}
-  .v2048{background:#ecc22e;color:#fff}.v4096{background:#5f8de8;color:#fff}
-  .vhuge{background:#3d7ad6;color:#fff}
+:root {
+  --bg: #faf8ef; --panel: #eee4da; --grid: #bbada0; --cell: #cdc1b4; --ink: #776e65; --accent: #8f7a66;
+  --gap: 2.4%; --radius: 6px;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1d1b19; --panel: #2c2926; --grid: #4a443d; --cell: #3a352f; --ink: #d9d0c5; --accent: #a68b6e; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.4 "Clear Sans", "Helvetica Neue", Arial, sans-serif; }
+.wrap { max-width: 980px; margin: 0 auto; padding: 18px; display: grid; gap: 24px; grid-template-columns: minmax(300px, 480px) 1fr; align-items: start; }
+@media (max-width: 820px) { .wrap { grid-template-columns: 1fr; } }
+h1 { margin: 0; font-size: 44px; line-height: 1; color: var(--ink); }
+.top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
+.scores { display: flex; gap: 6px; }
+.box { background: var(--grid); color: #fff; border-radius: 4px; padding: 4px 12px; text-align: center; min-width: 64px; }
+.box small { display: block; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #eee4da; }
+.box b { font-size: 20px; }
+.board { position: relative; width: 100%; aspect-ratio: 1; background: var(--grid); border-radius: 8px; touch-action: none; user-select: none; }
+.cell, .tile { position: absolute; width: calc((100% - 5 * var(--gap)) / 4); height: calc((100% - 5 * var(--gap)) / 4); border-radius: var(--radius); }
+.cell { background: var(--cell); opacity: .55; }
+.tile { display: flex; align-items: center; justify-content: center; font-weight: 700; color: #776e65;
+  transition: left .1s ease-in-out, top .1s ease-in-out; will-change: left, top; }
+.fast .tile { transition: none; }
+.tile.new { animation: appear .18s .08s backwards; }
+.tile.merged { animation: pop .18s .09s backwards; z-index: 2; }
+@keyframes appear { from { transform: scale(0); } to { transform: scale(1); } }
+@keyframes pop { 0% { transform: scale(.7); } 60% { transform: scale(1.18); } 100% { transform: scale(1); } }
+.fast .tile.new, .fast .tile.merged { animation: none; }
+.hint-arrow { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; font-size: 110px; color: rgba(255,255,255,.55); pointer-events: none; z-index: 5; text-shadow: 0 2px 12px rgba(0,0,0,.35); }
+.overlay { position: absolute; inset: 0; border-radius: 8px; background: rgba(238,228,218,.78); color: #776e65; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; z-index: 10; font-size: 30px; font-weight: 700; text-align: center; padding: 12px; }
+.overlay.show { display: flex; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+button, select { font: inherit; background: var(--accent); color: #fff; border: 0; border-radius: 4px; padding: 8px 14px; cursor: pointer; }
+select { padding: 7px 8px; }
+button:hover:not(:disabled) { filter: brightness(1.1); }
+button:disabled { opacity: .45; cursor: default; }
+button.on { background: #e0603d; }
+button.ghost { background: transparent; color: var(--ink); border: 1px solid var(--grid); }
+.panel { background: var(--panel); border-radius: 8px; padding: 14px 16px; }
+.panel h2 { margin: 0 0 8px; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; opacity: .8; }
+.panel + .panel { margin-top: 14px; }
+.row { display: flex; align-items: center; gap: 10px; margin: 8px 0; flex-wrap: wrap; }
+.row label { min-width: 70px; opacity: .85; }
+input[type=range] { flex: 1; min-width: 120px; accent-color: var(--accent); }
+.moves { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 6px; }
+.mv { background: var(--cell); border-radius: 6px; padding: 6px 4px 4px; text-align: center; position: relative; overflow: hidden; }
+.mv .arr { font-size: 22px; line-height: 1; position: relative; z-index: 1; }
+.mv .n { font-size: 11px; opacity: .8; position: relative; z-index: 1; }
+.mv .fill { position: absolute; left: 0; right: 0; bottom: 0; background: var(--accent); opacity: .35; transition: height .12s; height: 0; }
+.mv.best { outline: 2px solid #e0603d; }
+.mv.illegal { opacity: .35; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; text-align: center; margin-top: 8px; }
+.stats b { display: block; font-size: 18px; }
+.stats span { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; opacity: .75; }
+.muted { opacity: .75; font-size: 13px; }
+.drop { outline: 2px dashed var(--accent); outline-offset: 6px; }
+kbd { background: var(--cell); border-radius: 3px; padding: 0 5px; font-size: 12px; }
+
 </style>
 </head>
 <body>
-<h1>2048 &mdash; linear model agent</h1>
-<div class="sub" id="subtitle">Loading model&hellip;</div>
-
 <div class="wrap">
-  <div id="board"></div>
-  <div class="panel">
-    <div class="row">
-      <button id="play" class="primary">Play</button>
-      <button id="step">Step</button>
-      <button id="reset">Reset</button>
-      <select id="mode">
-        <option value="search">Search (value model)</option>
-        <option value="policy">Policy head (ML)</option>
-      </select>
-      <select id="depth">
-        <option value="1">depth 1</option>
-        <option value="2" selected>depth 2</option>
-      </select>
+  <div>
+    <div class="top">
+      <h1>2048</h1>
+      <div class="scores">
+        <div class="box"><small>Score</small><b id="score">0</b></div>
+        <div class="box"><small>Best</small><b id="best">0</b></div>
+      </div>
     </div>
-    <div class="row">
-      <button id="bench">Benchmark 20 games</button>
-      <label for="seed">seed</label>
-      <input id="seed" type="number" value="1" style="width:80px">
+    <div class="boardwrap" style="position:relative">
+      <div class="board" id="board"></div>
+      <div class="hint-arrow" id="hint"></div>
+      <div class="overlay" id="overlay"><div id="overlay-text"></div><button id="again">Try again</button></div>
     </div>
-    <div class="stats">
-      <span class="k">moves</span><b id="s-moves">0</b>
-      <span class="k">score</span><b id="s-score">0</b>
-      <span class="k">largest tile</span><b id="s-max">0</b>
-      <span class="k">moves to 2048</span><b id="s-to2048">-</b>
-      <span class="k">predicted moves to 2048</span><b id="s-expected">-</b>
-      <span class="k">teacher agreement</span><b id="s-agree">-</b>
-      <span class="k">value RMSE (teacher eval)</span><b id="s-rmse">-</b>
+    <div class="bar">
+      <button id="new">New game</button>
+      <button id="undo" class="ghost">Undo</button>
+      <button id="hint-btn" class="ghost">Hint</button>
+      <button id="auto">▶ Auto-play</button>
     </div>
-    <div id="log"></div>
+    <p class="muted">Arrows / WASD or swipe to play · <kbd>H</kbd> hint · <kbd>Space</kbd> auto-play · <kbd>U</kbd> undo · <kbd>N</kbd> new</p>
+  </div>
+  <div>
+    <div class="panel">
+      <h2>AI</h2>
+      <div class="row"><label for="engine">Engine</label>
+        <select id="engine">
+          <option value="search">Expectimax search (no model)</option>
+          <option value="nn" disabled>Neural net (load a model)</option>
+        </select></div>
+      <div class="row" id="depth-row"><label for="depth">Depth</label>
+        <select id="depth"><option value="auto">Auto</option><option>1</option><option>2</option><option selected>3</option><option>4</option></select>
+        <span class="muted">look-ahead plies; deeper is stronger and slower</span></div>
+      <div class="row"><label for="speed">Delay</label>
+        <input type="range" id="speed" min="0" max="600" step="10" value="80"><span class="muted">ms / move</span></div>
+      <div class="moves" id="moves">
+        <div class="mv"><div class="fill"></div><div class="arr">←</div><div class="n">–</div></div>
+        <div class="mv"><div class="fill"></div><div class="arr">→</div><div class="n">–</div></div>
+        <div class="mv"><div class="fill"></div><div class="arr">↑</div><div class="n">–</div></div>
+        <div class="mv"><div class="fill"></div><div class="arr">↓</div><div class="n">–</div></div>
+      </div>
+      <div class="stats">
+        <div><b id="s-moves">0</b><span>moves</span></div>
+        <div><b id="s-tile">2</b><span>best tile</span></div>
+        <div><b id="s-think">–</b><span>think</span></div>
+      </div>
+      <p class="muted" id="s-detail"></p>
+    </div>
+    <div class="panel">
+      <h2>Neural net</h2>
+      <p class="muted" id="model-info">No model loaded. Train one with <code>python -m ai2048.train</code> (see the README), then drop its <code>model.json</code> anywhere on this page.</p>
+      <label class="muted"><input type="file" id="file" accept=".json,application/json"></label>
+    </div>
   </div>
 </div>
-
 <script>
-/* 2048 rules, board features and linear-model inference.
+/* 2048 rules - the JS twin of ai2048/game.py (tests/test_web.py checks they agree).
  *
- * This is the JS mirror of src/engine.py and src/features.py. test/test_sync.py
- * asserts the two implementations agree to 1e-9, so the browser plays exactly the
- * game the Python pipeline was trained on.
+ * Board: Uint8Array(16), row-major, each cell the tile EXPONENT (0 empty, 1 = 2, 11 = 2048).
+ * Moves: 0 left, 1 right, 2 up, 3 down. A row packs into a 16-bit code (cell 0 = low nibble)
+ * and a 65,536-entry table gives the slid row and its score, exactly like the Python side.
  */
-(function (root, factory) {
-  const api = factory();
-  if (typeof module !== "undefined" && module.exports) module.exports = api;
-  else root.Engine = api;
-})(typeof self !== "undefined" ? self : this, function () {
-  "use strict";
+(function (root) {
+  'use strict';
+  const A = (root.AI2048 = root.AI2048 || {});
+  const LEFT = 0, RIGHT = 1, UP = 2, DOWN = 3, MAX_EXP = 15;
 
-  const LOG_MAX = 11;
-  const W_CORNER = [[16, 8, 4, 2], [8, 4, 2, 1], [4, 2, 1, 0.5], [2, 1, 0.5, 0.25]];
-  // The position weights the teacher itself uses (see src/features.py).
-  const W_NNEONNE = [[65536, 4096, 256, 16], [32768, 2048, 128, 8], [1024, 64, 4, 4],
-                     [32, 2, 2, 2]];
-  const BIG_TILE = 16;
-  const EVAL_SCALE = 1e6;
-  const N_FEATURES = 104;
+  const NEXT = [new Uint16Array(65536), new Uint16Array(65536)]; // [left, right]
+  const REW = [new Float32Array(65536), new Float32Array(65536)];
 
-  /* --------------------------------------------------------------- game rules */
-  function compactLeft(row) {
-    const out = row.filter(v => v !== 0);
-    while (out.length < 4) out.push(0);
-    return out;
-  }
-  function mergeLeft(row) {
-    const x = compactLeft(row);
-    const [x0, x1, x2, x3] = x;
-    const m01 = x0 === x1 && x0 !== 0;
-    const m12 = !m01 && x1 === x2 && x1 !== 0;
-    const m23 = !m12 && x2 === x3 && x2 !== 0;
-    if (m01) {
-      return (x2 === x3 && x2 !== 0) ? [2 * x0, 2 * x2, 0, 0] : [2 * x0, x2, x3, 0];
+  (function build() {
+    const up = (v) => Math.min(v + 1, MAX_EXP);
+    for (let code = 0; code < 65536; code++) {
+      const e = [code & 15, (code >> 4) & 15, (code >> 8) & 15, (code >> 12) & 15];
+      const x = e.filter((v) => v), pad = 4 - x.length;
+      for (let i = 0; i < pad; i++) x.push(0);
+      const [x0, x1, x2, x3] = x;
+      const m01 = x0 === x1 && x0 !== 0;
+      const m12 = x1 === x2 && x1 !== 0 && !m01;
+      const m23 = x2 === x3 && x2 !== 0 && !m12;
+      const o0 = m01 ? up(x0) : x0;
+      const o1 = m01 ? (m23 ? up(x2) : x2) : m12 ? up(x1) : x1;
+      const o2 = m01 ? (m23 ? 0 : x3) : m12 ? x3 : m23 ? up(x2) : x2;
+      const o3 = m01 || m12 || m23 ? 0 : x3;
+      const r = (m01 ? 2 ** (x0 + 1) : 0) + (m12 ? 2 ** (x1 + 1) : 0) + (m23 ? 2 ** (x2 + 1) : 0);
+      NEXT[0][code] = o0 | (o1 << 4) | (o2 << 8) | (o3 << 12);
+      REW[0][code] = r;
     }
-    if (m12) return [x0, 2 * x1, x3, 0];
-    if (m23) return [x0, x1, 2 * x2, 0];
-    return [x0, x1, x2, x3];
-  }
-  const transpose = b => [0, 1, 2, 3].map(j => [0, 1, 2, 3].map(i => b[i][j]));
-  function moveBoard(b, d) {
-    if (d === 0) return b.map(mergeLeft);
-    if (d === 1) return b.map(r => mergeLeft(r.slice().reverse()).reverse());
-    const t = transpose(b);
-    return transpose(d === 2 ? t.map(mergeLeft)
-                             : t.map(r => mergeLeft(r.slice().reverse()).reverse()));
-  }
-  function sameBoard(a, b) {
-    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (a[i][j] !== b[i][j]) return false;
-    return true;
-  }
-  function emptyCells(b) {
-    const out = [];
-    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (b[i][j] === 0) out.push([i, j]);
-    return out;
-  }
-  function isDead(b) {
-    if (emptyCells(b).length) return false;
-    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
-      if (j < 3 && b[i][j] === b[i][j + 1] && b[i][j] !== 0) return false;
-      if (i < 3 && b[i][j] === b[i + 1][j] && b[i][j] !== 0) return false;
+    // right = reverse(left(reverse(row)))
+    for (let code = 0; code < 65536; code++) {
+      const rev = ((code & 15) << 12) | (((code >> 4) & 15) << 8) | (((code >> 8) & 15) << 4) | (code >> 12);
+      const l = NEXT[0][rev];
+      NEXT[1][code] = ((l & 15) << 12) | (((l >> 4) & 15) << 8) | (((l >> 8) & 15) << 4) | (l >> 12);
+      REW[1][code] = REW[0][rev];
     }
-    return true;
-  }
-  function mulberry32(a) {
-    return function () {
-      a |= 0; a = a + 0x6D2B79F5 | 0;
-      let t = Math.imul(a ^ a >>> 15, 1 | a);
-      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
-      return ((t ^ t >>> 14) >>> 0) / 4294967296;
-    };
-  }
-  function spawn(b, rng) {
-    const cells = emptyCells(b);
-    if (!cells.length) return b;
-    const c = cells[Math.floor(rng() * cells.length)];
-    const out = b.map(r => r.slice());
-    out[c[0]][c[1]] = rng() < 0.1 ? 4 : 2;
-    return out;
+  })();
+
+  const rowCode = (b, r) => b[r * 4] | (b[r * 4 + 1] << 4) | (b[r * 4 + 2] << 8) | (b[r * 4 + 3] << 12);
+  const colCode = (b, c) => b[c] | (b[4 + c] << 4) | (b[8 + c] << 8) | (b[12 + c] << 12);
+
+  /** Slide the board. Returns {board, reward, moved}. Does not spawn. */
+  function move(board, d) {
+    const out = new Uint8Array(16);
+    let reward = 0;
+    const side = d & 1, T = NEXT[side], R = REW[side];
+    for (let i = 0; i < 4; i++) {
+      const code = d < UP ? rowCode(board, i) : colCode(board, i);
+      const n = T[code];
+      reward += R[code];
+      for (let j = 0; j < 4; j++) {
+        const v = (n >> (4 * j)) & 15;
+        if (d < UP) out[i * 4 + j] = v; else out[j * 4 + i] = v;
+      }
+    }
+    let moved = false;
+    for (let i = 0; i < 16; i++) if (out[i] !== board[i]) { moved = true; break; }
+    return { board: out, reward, moved };
   }
 
-  /* ------------------------------------------------------------ board features */
-  function rot90(a) { return transpose(a).reverse(); }
-  function rotN(a, k) { let r = a; for (let i = 0; i < k; i++) r = rot90(r); return r; }
-
-  function features(b) {
-    const f = [];
-    const logv = b.map(row => row.map(v => (v > 0 ? Math.log2(v) : 0)));
-    const mx = Math.max(...b.flat());
-    for (const row of logv) for (const v of row) f.push(v / LOG_MAX);
-    for (const row of b) for (const v of row) f.push(v === 0 ? 1 : 0);
-    for (const row of b) for (const v of row) f.push(v === mx && v > 0 ? 1 : 0);
-    for (let i = 0; i < 4; i++) f.push(logv[i].reduce((a, v) => a + v, 0) / (4 * LOG_MAX));
-    for (let j = 0; j < 4; j++) {
-      let s = 0; for (let i = 0; i < 4; i++) s += logv[i][j];
-      f.push(s / (4 * LOG_MAX));
-    }
-    f.push(Math.log2(Math.max(mx, 1)) / LOG_MAX);
-    f.push(emptyCells(b).length / 16);
-    let sm = 0, np = 0;
-    for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) {
-      if (b[i][j] !== 0 && b[i][j + 1] !== 0) { sm += Math.abs(logv[i][j] - logv[i][j + 1]); np++; }
-    }
-    for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) {
-      if (b[i][j] !== 0 && b[i + 1][j] !== 0) { sm += Math.abs(logv[i][j] - logv[i + 1][j]); np++; }
-    }
-    f.push(sm / Math.max(np, 1) / LOG_MAX);
-    let mono = 0;
-    for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++)
-      if (b[i][j] !== 0 && b[i][j + 1] !== 0 && logv[i][j] > logv[i][j + 1]) mono++;
-    for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++)
-      if (b[i][j] !== 0 && b[i + 1][j] !== 0 && logv[i][j] > logv[i + 1][j]) mono++;
-    f.push(mono / 24);
-    let mg = 0;
-    for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++)
-      if (b[i][j] !== 0 && b[i][j] === b[i][j + 1]) mg++;
-    for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++)
-      if (b[i][j] !== 0 && b[i][j] === b[i + 1][j]) mg++;
-    f.push(mg / 24);
-    for (const t of [32, 64, 128, 256]) {
-      let c = 0; for (const row of b) for (const v of row) if (v >= t) c++;
-      f.push(c / 16);
-    }
-    const corners = [b[0][0], b[0][3], b[3][0], b[3][3]];
-    f.push(corners.some(v => v === mx && mx > 0) ? 1 : 0);
-    let onEdge = false;
-    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
-      const edge = (i === 0 || i === 3 || j === 0 || j === 3);
-      const corner = (i === 0 || i === 3) && (j === 0 || j === 3);
-      if (edge && !corner && b[i][j] === mx && mx > 0) onEdge = true;
-    }
-    f.push(onEdge ? 1 : 0);
-    let bestGrad = 0;
-    for (let k = 0; k < 4; k++) {
-      const lk = rotN(logv, k), Wk = rotN(W_CORNER, k);
-      let s = 0;
-      for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) s += lk[i][j] * Wk[i][j];
-      f.push(s / (LOG_MAX * 16));
-      const rows = [0, 1, 2, 3].map(i => lk[i].reduce((a, v) => a + v, 0));
-      let g = 0;
-      for (let i = 0; i < 3; i++) g += Math.max(rows[i] - rows[i + 1], 0);
-      bestGrad = Math.max(bestGrad, g / (4 * LOG_MAX));
-    }
-    f.push(bestGrad);
-    // teacher-evaluation mirrors: raw tile value x the teacher's position weights
-    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
-      f.push(b[i][j] * W_NNEONNE[i][j] / EVAL_SCALE);
-    }
-    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
-      const v = b[i][j] >= BIG_TILE ? b[i][j] : 0;
-      f.push(v * W_NNEONNE[i][j] / EVAL_SCALE);
-    }
-    if (f.length !== N_FEATURES) throw new Error("feature count " + f.length);
-    return f;
-  }
-
-  /* ----------------------------------------------------------------- inference */
-  function dot(a, b) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; }
-  function valueRaw(model, phi) {
-    // the search head: the teacher's judgement of the position (lower = better)
-    return dot(model.value.coef, transform(model, phi)) + model.value.intercept;
-  }
-  function valueMoves(model, phi) {
-    // the reporting head: predicted moves remaining until a 2048 tile appears
-    const m = model.value_moves;
-    if (!m) return null;
-    const mean = m.mean === undefined ? 0 : m.mean;
-    const std = m.std === undefined ? 1 : m.std;
-    const raw = dot(m.coef, transform(model, phi)) + m.intercept;
-    return Math.max(raw * std + mean, 0);
-  }
-
-  function policyScores(model, phi) {
-    const t = transform(model, phi);
-    return model.policy.coef.map((c, d) => dot(c, t) + model.policy.intercept[d]);
-  }
-  function transform(model, phi) {
-    const s = model.scaler;
-    if (!s || !s.mean || !s.std) return phi;
-    const out = new Array(phi.length);
-    for (let i = 0; i < phi.length; i++) {
-      const sd = s.std[i] ? s.std[i] : 1;
-      out[i] = (phi[i] - s.mean[i]) / sd;
-    }
-    return out;
-  }
-  /* Expectimax over the linear value model. Exact chance nodes (every empty cell x
-     {2,4}); deeper searches sample cells so the browser stays responsive. */
-  function searchValue(model, board, depth, k, rng) {
-    if (depth === 0) return -valueRaw(model, features(board));
-    let best = -Infinity;
+  /** All four moves: {after:[4 boards], reward:[4], legal:[4]}. */
+  function afterstates(board) {
+    const after = [], reward = [], legal = [];
     for (let d = 0; d < 4; d++) {
-      const moved = moveBoard(board, d);
-      if (sameBoard(moved, board)) continue;
-      const cells = emptyCells(moved);
-      if (!cells.length) continue;
-      let sum = 0, count = 0;
-      if (k >= 32) {
-        for (const [i, j] of cells) for (const v of [2, 4]) {
-          const b2 = moved.map(r => r.slice()); b2[i][j] = v;
-          sum += searchValue(model, b2, depth - 1, k, rng); count++;
-        }
-      } else {
-        for (let s = 0; s < k / 2; s++) {
-          const ci = Math.floor(rng() * 16), i = ci >> 2, j = ci & 3;
-          if (moved[i][j] !== 0) continue;
-          for (const v of [2, 4]) {
-            const b2 = moved.map(r => r.slice()); b2[i][j] = v;
-            sum += searchValue(model, b2, depth - 1, k, rng); count++;
-          }
-        }
-        if (!count) continue;
-      }
-      best = Math.max(best, sum / count);
+      const m = move(board, d);
+      after.push(m.board); reward.push(m.reward); legal.push(m.moved);
     }
-    return best;
+    return { after, reward, legal };
   }
 
-  function chooseMove(model, board, mode, depth, rng) {
-    if (mode === "policy") {
-      const sc = policyScores(model, features(board));
-      let best = -1, bestScore = -Infinity;
-      for (let d = 0; d < 4; d++) {
-        if (sameBoard(moveBoard(board, d), board)) continue;
-        if (sc[d] > bestScore) { bestScore = sc[d]; best = d; }
-      }
-      return best;
-    }
-    // exact chance nodes: every empty cell x {2,4}. Deeper searches sample, which
-    // measured worse than the exact depth-2 search, so the app stays at 1-2.
-    const k = 32;
-    let best = -1, bestScore = -Infinity;
-    for (let d = 0; d < 4; d++) {
-      const moved = moveBoard(board, d);
-      if (sameBoard(moved, board)) continue;
-      let sum = 0, count = 0;
-      if (k >= 32) {
-        for (const [i, j] of emptyCells(moved)) for (const v of [2, 4]) {
-          const b2 = moved.map(r => r.slice()); b2[i][j] = v;
-          sum += searchValue(model, b2, depth - 1, k, rng); count++;
-        }
-      } else {
-        for (let s = 0; s < k / 2; s++) {
-          const ci = Math.floor(rng() * 16), i = ci >> 2, j = ci & 3;
-          if (moved[i][j] !== 0) continue;
-          for (const v of [2, 4]) {
-            const b2 = moved.map(r => r.slice()); b2[i][j] = v;
-            sum += searchValue(model, b2, depth - 1, k, rng); count++;
-          }
-        }
-      }
-      if (!count) continue;
-      const val = sum / count;
-      if (val > bestScore) { bestScore = val; best = d; }
-    }
-    return best;
+  const emptyCells = (b) => { const o = []; for (let i = 0; i < 16; i++) if (!b[i]) o.push(i); return o; };
+
+  /** Drop a tile (90% 2 / 10% 4) on a random empty cell. Returns {board, cell, exp} (cell -1 if full). */
+  function spawn(board, rng) {
+    rng = rng || Math.random;
+    const e = emptyCells(board);
+    if (!e.length) return { board, cell: -1, exp: 0 };
+    const cell = e[Math.floor(rng() * e.length)], exp = rng() < 0.1 ? 2 : 1;
+    const out = board.slice(); out[cell] = exp;
+    return { board: out, cell, exp };
   }
 
-  return {
-    LOG_MAX, N_FEATURES, W_CORNER,
-    compactLeft, mergeLeft, transpose, moveBoard, sameBoard, emptyCells, isDead, spawn,
-    mulberry32, features, rot90, rotN, dot, policyScores, valueRaw, valueMoves, searchValue,
-    chooseMove,
-  };
-});
+  const newBoard = (rng) => spawn(spawn(new Uint8Array(16), rng).board, rng).board;
+  const isDead = (board) => { for (let d = 0; d < 4; d++) if (move(board, d).moved) return false; return true; };
+  const maxExp = (b) => { let m = 0; for (let i = 0; i < 16; i++) if (b[i] > m) m = b[i]; return m; };
+
+  // ---- tile-level slide, for animation. Mirrors move() but keeps tile identity.
+  const LINES = [
+    [0, 1, 2, 3].map((r) => [0, 1, 2, 3].map((c) => r * 4 + c)),
+    [0, 1, 2, 3].map((r) => [3, 2, 1, 0].map((c) => r * 4 + c)),
+    [0, 1, 2, 3].map((c) => [0, 1, 2, 3].map((r) => r * 4 + c)),
+    [0, 1, 2, 3].map((c) => [3, 2, 1, 0].map((r) => r * 4 + c)),
+  ];
+  let nextId = 1;
+  /** grid: array(16) of {id, e} | null. Returns {grid, merges:[[a,b,merged]], reward, moved}. */
+  function slideTiles(grid, d) {
+    const out = new Array(16).fill(null), merges = [];
+    let reward = 0;
+    for (const line of LINES[d]) {
+      const tiles = line.map((i) => grid[i]).filter(Boolean);
+      let k = 0;
+      for (let i = 0; i < tiles.length; i++, k++) {
+        const t = tiles[i], n = tiles[i + 1];
+        if (n && n.e === t.e) {
+          const m = { id: nextId++, e: Math.min(t.e + 1, MAX_EXP) };
+          out[line[k]] = m; merges.push([t, n, m]); reward += 2 ** (t.e + 1); i++;
+        } else out[line[k]] = t;
+      }
+    }
+    let moved = false;
+    for (let i = 0; i < 16; i++) if (out[i] !== grid[i]) moved = true;
+    return { grid: out, merges, reward, moved };
+  }
+  const makeTile = (e) => ({ id: nextId++, e });
+
+  Object.assign(A, {
+    LEFT, RIGHT, UP, DOWN, MAX_EXP, NEXT, REW, move, afterstates, spawn, newBoard, isDead,
+    maxExp, emptyCells, slideTiles, makeTile, DIR_NAMES: ['left', 'right', 'up', 'down'],
+  });
+})(typeof globalThis !== 'undefined' ? globalThis : window);
 
 </script>
 <script>
-"use strict";
-/* The model is embedded at build time (tools/build_html.py replaces the placeholder and
-   inlines engine.js, producing one self-contained HTML file). */
-const MODEL_B64 = "ew0KICJmb3JtYXQiOiAiMjA0OC1saW5lYXItdjEiLA0KICJuX2ZlYXR1cmVzIjogMTA0LA0KICJwb2xpY3kiOiB7DQogICJjb2VmIjogWw0KICAgWw0KICAgIDAuMTEwMTQ3ODI4NDMxMTgxNjQsDQogICAgMC4wMTE3OTM2OTU5NzQ0OTY5NDEsDQogICAgMC4wMjA5MTk1MTM4MTM0MDA0ODMsDQogICAgMC4xMzE2MTk0ODg2MzU3OTUzNCwNCiAgICAwLjEyMjQyNjYxMDE4Mzg2MjQ2LA0KICAgIDAuMDM4MjQyODM3ODc1NTc4OTMsDQogICAgLTAuMDM0OTgzOTQzMTE2NjExMTEsDQogICAgMC4wMzIwODM4MzczOTcwOTU0NjUsDQogICAgMC4yMDYxOTM2ODA4NDQ5MTM5LA0KICAgIC0wLjA5OTczNjU3ODY0ODk0MTMsDQogICAgMC4wMjc2Mzg4NDAyMDc3MzM0MDUsDQogICAgLTAuMDIzOTMyNDc4MTc5NzQ2OTY3LA0KICAgIDAuMDUwMjU1NzY4NzQzMTIzNzEsDQogICAgLTAuMDc1MTI3MTYxNzYxMDA0MzgsDQogICAgLTAuMTA1NzU0OTExMzI1NTUyNzYsDQogICAgLTAuMDQxNjE2MTA5ODA5MTYzMTQ1LA0KICAgIDAuMDMwOTg1OTk4MDc5ODM0Njg1LA0KICAgIC0wLjAxMDY0NTY4NDQ1MTc3MjA4NCwNCiAgICAwLjA3MzI3NTMxMjY0NDY5ODA1LA0KICAgIDAuMjUzMTQ5OTY4ODkyNTQwMDQsDQogICAgMC4wNDQ1ODgwMTIyMjMwNDk5NSwNCiAgICAwLjAxNDE1NjU5NzY2Nzc5ODQzMSwNCiAgICAwLjAxOTQzODIzMDExNTExNDEyNywNCiAgICAwLjIwNTMyNTMyMDY5NDgxNiwNCiAgICAwLjAyNzM3ODYxMjk3MzkzMzc1NywNCiAgICAtMC4wMzI2OTY4OTkwMTMxMTgwNywNCiAgICAtMC4wNjIxNzk2MzQ0MTc4ODI4LA0KICAgIC0wLjA1MjIwMDAyMjU3NjA0MDczLA0KICAgIDAuMjIwNTY1OTM3NTkwODc1OCwNCiAgICAtMC4wMTgxNjYyNTMwMjIwMDIyNzIsDQogICAgLTAuMjE3MDQyMTkzNDM5NTc0NTcsDQogICAgLTAuMjU3MTU4ODQ3NTM5MzY3NCwNCiAgICAwLjA2NzA5MDY4Mzg5ODY2NTIsDQogICAgMC4wMjkwMjIxMDYyMzg5NDc1NywNCiAgICAwLjAwMzEwNDIwNzI2ODI3NjM3NjMsDQogICAgMC4wMDI4NTM1OTA5Mzk1MTUxMzkzLA0KICAgIC0wLjAyMTMzODM5MjkyNzgwOTQ4NywNCiAgICAwLjAwNTAyMjU5NzQ1MDU1MzMyNzUsDQogICAgMC4wMDIzNDAzMjA2NjE4NTU0ODMsDQogICAgMC4wMDA1NzgzNjEwNDE3OTcwNDc4LA0KICAgIC0wLjAyMTg1MTAyNjIyMzU5MDY4MywNCiAgICAwLjAwMDg5ODAyMzI0MTQ0ODA3MSwNCiAgICAtMC4wMDc2NzI1NjU2NDU3MTgwOTgsDQogICAgLTAuMDIxNDA5NDY2MjU4NjYzOTc0LA0KICAgIC0wLjAwOTU1NzE3MjAwMDQwNTc2NywNCiAgICAtMC4wMDgwMjY2MTYyMzYzODc3MDcsDQogICAgLTAuMDE1NDg4MDYzMTgwMjU2NDM4LA0KICAgIC0wLjAwMDQ0NTgzNzE2ODgyNjEzNTA3LA0KICAgIDAuMDg0MjI0NjAzODkxMjQzNDksDQogICAgMC4wNjEzOTczNzYzMzk0NjcyMzYsDQogICAgMC4wNjIyNzI1NDgyMzY0NTM3NSwNCiAgICAtMC4wNTg0NzU5NjQwNTI2MTUyOSwNCiAgICAwLjE2OTM4OTY0MzU5MDAzMzM2LA0KICAgIC0wLjAyOTkxNjU1MDgzMTM1NjEsDQogICAgLTAuMDMwMTQ2ODY5NTE5Mzc5ODQ0LA0KICAgIDAuMDU1MTEyMDU4MzAzNTE0NjcsDQogICAgLTAuMDM1NDA3ODA0OTg2NjE4MzYsDQogICAgMC4wMjMwODg0NjQxNjQ0MTE0OSwNCiAgICAwLjA3ODc0NjEyNjQ2NTQ0MDIzLA0KICAgIC0wLjQzODkyNDY4MTI4NzYxODQ3LA0KICAgIDAuMjQyMzc0NTY1NDU2Njg5MjgsDQogICAgLTAuMTQ1NDg4MDQ3OTY0MTM0ODYsDQogICAgLTAuMTM0NjY0MTcxOTIyODI1MzIsDQogICAgLTAuMDkyMTgzMDQzMjc4MTM0MTIsDQogICAgLTAuMTI5NzM5MjU5MDU2MjU1MDUsDQogICAgLTAuMDQzMjQ3NzIxNTg0NTAwODcsDQogICAgMC4wMjYyNTYzNjYxNDYyMTI1NTIsDQogICAgMC4xMDUxMzA0NzY0ODM2NDM4NSwNCiAgICAwLjEwNTEzMDQ3NjQ4MzY0Mzg1LA0KICAgIDAuMTA1MTMwNDc2NDgzNjQzODUsDQogICAgMC4xMDUxMzA0NzY0ODM2NDM4NSwNCiAgICAtMC4wNjQ4NTY1NTU0MDIyNDcxOCwNCiAgICAtMC4wODA3NjAwNDYxMDUwOTc2NywNCiAgICAxLjYzNjY1NjYyMzQ5MjY4NzQsDQogICAgMC4wMDUwMzYyMjIyOTkwODY5NzY1LA0KICAgIC0wLjA2MzMyMjA2OTE0MjU2ODA2LA0KICAgIDAuMTg1MTQ2NTg1NTE5NzM4NjIsDQogICAgMS43NTc0ODc4MDAwNDU1MTEyLA0KICAgIDAuMDY0NzE4OTc2ODE1MTc0OTgsDQogICAgLTAuMDI0MTc3MTQ2MTY3NjA1MDcyLA0KICAgIDAuMDM3NDIzNzkwOTUxNjE1MTYsDQogICAgMC4zNjA4NjQ0MDM3NDcyMzg0LA0KICAgIDAuMDUwNjk2NTY5NTcxNTM4ODUsDQogICAgMC4wNzk0OTMyNDE5OTU3MTIwMywNCiAgICAwLjEwMzU3OTI3MDQxOTQ3NjgzLA0KICAgIC0wLjEzMjM5NzI5Mjk5NTc0NjY4LA0KICAgIDAuMDk1MTE4ODMxMDA4MjYyNTQsDQogICAgLTAuMDM1ODQzNTQ3NDU0MjU5NDk1LA0KICAgIC0wLjA4MTIwMzk0ODY0MDA4MTcsDQogICAgLTEuNjA3ODM5MjYzNDQxNDM1LA0KICAgIDAuMDE2MDA2MzE1ODAzODcyMjU0LA0KICAgIC0wLjAwNDgxNjI2NTAwODk2MzExNCwNCiAgICAtMC4yNjk4OTgwMjU2OTM3MDA0LA0KICAgIC0xLjcwNTg4MzA0NDI1ODUxOTgsDQogICAgLTAuMDIzNTQzNDA0NDE4NzQ5MTE2LA0KICAgIDAuMDExODUyNDgxMTUxMTY3Mjg5LA0KICAgIC0wLjEzMjQwMTI1NzMyNjA1MTc2LA0KICAgIC0wLjM0MjA1ODE4MDU4MzU2ODk2LA0KICAgIC0wLjAyMzc1OTMwODc0NTYxNTk5MiwNCiAgICAtMC4wNDY2MzkzNzI2MzM2Nzk1MSwNCiAgICAtMC4wNzg0OTM1MjAzMzg5MDcxMSwNCiAgICAwLjEzNzA3MTI1ODg5OTMzMjA4LA0KICAgIC0wLjA0NjM1NDg1OTQ0NzQ4MzQ2NSwNCiAgICAwLjAxODQ4MzA1OTI1MzU4Njg4NA0KICAgXSwNCiAgIFsNCiAgICAtMC4yNDkzMjI3ODY1NTk3MDgzLA0KICAgIDAuMTAxNTkwMDEzMDEzNTQxMzMsDQogICAgLTAuMDQwMTU3MDgwNzk3NjM2NTYsDQogICAgLTAuMDM5NTIxNTA4MjEzNzE5ODQ0LA0KICAgIC0wLjMwNDM1MDc0NjAzNzQ5NzQsDQogICAgMC4wNjI1NDAxOTAxODc1OTE2MiwNCiAgICAwLjE5NzYxMzc2OTQwMDEwNDk3LA0KICAgIDAuMDA4NTM5MTEyOTU5NjkzOTA3LA0KICAgIC0wLjE4MjA1NjkwNDkwMjE2Mzk3LA0KICAgIC0wLjAxMTczNzU4OTM5ODg1MjM3LA0KICAgIDAuMDEyNDYzNzAzODIwNDY2NDc2LA0KICAgIDAuMDgxNDkyMzYyMDI3NTIzMDQsDQogICAgLTAuMDAwNzE5ODg0NTUyODAxNjM1NywNCiAgICAtMC4wNTU4MjI2MTEzNTQwMzA0NDUsDQogICAgLTAuMDY4NzgxODk1NDA1NjQ5NDQsDQogICAgLTAuMDAyMzg0NDk5NzQ4MzY0MDA5NiwNCiAgICAtMC4xMTIxMzQxMDA3MTEwNTQ3OCwNCiAgICAwLjA2NjAwOTQ4NTExNzU2Mzg1LA0KICAgIC0wLjExMjM1Njc2OTA4OTk3Njg3LA0KICAgIC0wLjY3NTIwNjQ4MjkwNjE0MzIsDQogICAgLTAuMDcyODgxNjY4NTY0NjMyNjgsDQogICAgLTAuMDAxMDEzNjU1NjUwOTA5NjA0LA0KICAgIC0wLjE0MzQ5NTAxNjk2MjQ4MzEyLA0KICAgIC0wLjY4MDcyNDQxMjc5NjI3MDcsDQogICAgMC4wMTcwMTcyMDAwMTE4MDE4MTMsDQogICAgMC4wODYwNjkxMzQ5ODIyNTgwMiwNCiAgICAwLjA0NjQ3NDAzMzU0NDE4MTk5LA0KICAgIDAuMTEwNjQxNTQwMjI5OTI4ODgsDQogICAgMC4xNTMxODE3MTk4NDI3NzQ0LA0KICAgIDAuMjEwMTA1ODM2MDI3ODQyMjUsDQogICAgMC4xMjUyODI4OTUyMDMzNTcxNCwNCiAgICAwLjI0MzY3MDQzNjY0NDE3Mzg0LA0KICAgIC0wLjA5MjczNTE2MTI5NDk3ODksDQogICAgLTAuMDg4NTc3MDU0MTAwNDg4NTksDQogICAgLTAuMDI0MDkyOTA2ODc4MjA3MjUsDQogICAgLTAuMDQzNzE0OTQzMzMzNjQ0MTI1LA0KICAgIDAuMDA4OTM0NjI0Mjg3Mzg4NDcsDQogICAgLTAuMDI4MzI0ODg0NjM2ODg3NjksDQogICAgLTAuMDQ1NjM2NjI1OTQ4MTcwNTQsDQogICAgLTAuMDUxMTQxMDQ3MjM3Njk5MTYsDQogICAgMC4wMjE0NTg1Mjk4NzQ0MzE4OTUsDQogICAgMC4wMjg3MzU1NTk5MzQyNjY3MjQsDQogICAgMC4wMDY4NzYyODU0MDI1MzY5MDUsDQogICAgLTAuMDEzNTcwODA0MDU3NzgzNzQ5LA0KICAgIDAuMDQ0OTQzNjQ1ODA0NTI4OTgsDQogICAgMC4wNDczOTY5NDQzMDM2MzEwMiwNCiAgICAwLjAyOTI0NjUyNDA3NTEyNzMxNywNCiAgICAwLjAwMDMzODE0OTAxMzcwNTgwODQsDQogICAgLTAuMDY3OTg4ODM5NjU0Nzg4MjksDQogICAgLTAuMDMyOTIzNDY5MjQ5NTkzNzQ1LA0KICAgIC0wLjA3MzUxMTM4NDQ2ODgzMzY4LA0KICAgIC0wLjA1MDI5Nzc3MTI3MzMyNzM4LA0KICAgIC0wLjI2NzgzMDg5NTY0NjU1MSwNCiAgICAwLjA1NDk1MzgyNDkxNTc1NjExNSwNCiAgICAwLjA2NDk5NjY3MTYxOTczMjAxLA0KICAgIDAuMDE0OTIwMzAwOTcxMDE3ODcsDQogICAgLTAuMDA4NjQ4ODIxMjUwNjg4NTUsDQogICAgLTAuMTU5ODQ3ODQ4OTE0Mjk4OCwNCiAgICAtMC4wNzE1OTc4NDAyNTk5OTQwMSwNCiAgICAwLjQyNjUzMjIzNjE3Mzc5LA0KICAgIC0wLjI5MTA2ODg4MDY0MjE5NTA1LA0KICAgIDAuMjA0NjM0OTA0ODU5NjE0OCwNCiAgICAwLjE1MjkwMjcxMjYwNjA5MDQ4LA0KICAgIDAuMjA1MDQzMzM4NzMwNjE3MSwNCiAgICAwLjMzNzY3Mjg3NzI5NTAwMTEsDQogICAgMC4xMTA5NTcyNzIyODg5MTI3OSwNCiAgICAwLjA5NjI4NjA1NTY1NjU0MjYsDQogICAgLTAuMTU4OTE0OTA4MzgxMTc0MDMsDQogICAgLTAuMTU4OTE0OTA4MzgxMTc0MDMsDQogICAgLTAuMTU4OTE0OTA4MzgxMTc0MDMsDQogICAgLTAuMTU4OTE0OTA4MzgxMTc0MDMsDQogICAgLTAuMDkyODIxMzU1MTE1NjE5NTgsDQogICAgMC4yMTY1ODYyODczNjYyMDE5LA0KICAgIC0wLjk1MTc1ODQxNTY5MDUwODMsDQogICAgLTAuMDAwNDY4Njk4NDMzMDE2NTkzMDUsDQogICAgLTAuMDU3OTY4Mzk3NDcwNjEwMDM1LA0KICAgIDAuMjI5OTA5OTM4OTA2OTM2OTIsDQogICAgLTIuODQ4NzA0MzU4MTc1NDQxNCwNCiAgICAwLjA2MjU2MDIwNTUwMTg3MjQsDQogICAgMC4wNTE3NjUwNzAwMTQxMzc0NjUsDQogICAgLTAuMTQ3NzIxNTgzNjc2NTU0NTUsDQogICAgLTAuNDE5MTkyMzI2NzM5NTYxNywNCiAgICAtMC4xOTY2NTM4MzE5MDg5ODM5NywNCiAgICAwLjAzMjU4MDU4NjIyMTgxNjA0LA0KICAgIC0wLjEwODA4NzYyOTM1MzM2MjMzLA0KICAgIDAuMTA5OTk3OTM0NTA4NTUzMDcsDQogICAgLTAuMDQzMDI3MTYwMDQ0NzkzNjMsDQogICAgMC4wNTA2OTIxNTQwNzkzMzQ0MjQsDQogICAgMC4xMDk4MzQ0NTc4MDY5NzkwOSwNCiAgICAwLjc1MDMxNzcwNzc4NDAwMSwNCiAgICAtMC4wMDEyNDk4NjEzOTkxNTk3ODUyLA0KICAgIDAuMDQzNTkzODU4NDE4NjYwOTcsDQogICAgLTAuMDIwMTAzMTA3NDQxNzEzODM4LA0KICAgIDIuNjA5MjAxMDE1NjIzMzIxLA0KICAgIC0wLjE0NzY1MTU5MjIzODQwMTk2LA0KICAgIC0wLjA0MzAyODQ1NDE2MzU1NzMzLA0KICAgIDAuMjcxNDQwNDExMzczNTAxMiwNCiAgICAwLjM3Nzk2NzU4NDYyMzk0OTM2LA0KICAgIDAuMTM5MjQ0MzE2NjI1MTEzMSwNCiAgICAtMC4wMzg5NzgzMjY0NTY3NzU0MywNCiAgICAwLjEyODY2ODY5MTY1NTAzNjYsDQogICAgLTAuMTI0NDI3MDk0Njg0OTQ4MDksDQogICAgLTAuMDE3NjU5Mzk4OTI0MzUwMDYsDQogICAgLTAuMDM0NTAzNjE0ODU3OTkwMDMNCiAgIF0sDQogICBbDQogICAgMC4xMTA5OTY4NDIwNTI4MTA0MiwNCiAgICAwLjAzNDAxNDUyNjA2NDMwMjc3LA0KICAgIDAuMTA2MzI0NDM0NjQyMTExNzMsDQogICAgMC4wNzg2MTcxNzQ3NDY2ODc0NywNCiAgICAwLjExNzA0NDk1NjcxMzYyODQ0LA0KICAgIC0wLjA2MzgyMzU5NTU2NTU2NjMxLA0KICAgIC0wLjA3ODg4OTY2NzgwNzQ3MzUyLA0KICAgIC0wLjA2MjgwNzM4MTM1MTc0MjU1LA0KICAgIDAuMDYzMjY4MTk4MzYyNTU1NzcsDQogICAgMC4wMDU5OTQyOTY1MDA4NzE4MDUsDQogICAgLTAuMDA5OTc2ODE4MTk5MDQ4Mjg1LA0KICAgIC0wLjEwMzgzMTAyMjc3MDkwOTYxLA0KICAgIDAuMDc1MDkyNTA1MjU5NDE5MzUsDQogICAgMC4wMzQ0NzAxNDIzNzAyNTM4MSwNCiAgICAwLjAzNTg4Njc5MTY5ODE0OTk1NiwNCiAgICAtMC4wOTc0NDQ5MjAwODE1MzAzOCwNCiAgICAwLjExNzE4Nzk0NzA5ODA1MDAxLA0KICAgIDAuMDE4MDM3MTA1NjUwNzA3MjUzLA0KICAgIDAuMDU2NTEyNTkzNjYxNDgxNTE1LA0KICAgIDAuMjk4Mjc0ODI2NTMyOTc0NDQsDQogICAgMC4wMTA2MzkwMjcxOTc5NDc3MTMsDQogICAgLTAuMDQ2NTE2OTE2ODg4Njk1MjMsDQogICAgLTAuMDE2NDUxODA5NjU4NzYwMjYzLA0KICAgIDAuMTEyOTQ0ODYwNTU3OTM1NjEsDQogICAgMC4xMDUxMDE2NzM1NTY0MzE2LA0KICAgIC0wLjAyMjI2MTIwMTU5NTA5MTQ2NywNCiAgICAtMC4wODI0ODcyMDg0Nzk1Njg2MSwNCiAgICAtMC4yMDgxODQxNTUwOTc4MTgyNCwNCiAgICAwLjE1MDQ0OTkxMjA1MTcyMTI5LA0KICAgIDAuMDMwOTI4NjQ1NTYzMTA3MDcsDQogICAgLTAuMDcwOTkzOTczNjgyNzI5MzIsDQogICAgLTAuMjQ4NzU0MTcxMTk4NTcwOCwNCiAgICAwLjA5NzIzMTk2MjAwNjAwMzk3LA0KICAgIC0wLjAwNDg0ODkxODc1MzA1NDEyMSwNCiAgICAtMC4wMjE2MzM5ODQwNDIwMDk0MjYsDQogICAgLTAuMDE0NDcwMDgwNzMwMTgyMzM0LA0KICAgIDAuMDU1MjIzNTc5OTkwMTM1Njg0LA0KICAgIDAuMDEyOTg3NTM1ODYwNDA0Mjc0LA0KICAgIDAuMDA4ODIyNTU1NDA0NTQ4MzQyLA0KICAgIC0wLjAxMjQzNzkwNDY4MTAyODI5NiwNCiAgICAwLjAyMjU0MjYyMzI5MzY3OTM4OCwNCiAgICAtMC4wMDgyOTYwMzg1Mzk2MDgyMDYsDQogICAgLTAuMDEwODg4Nzc3OTU0MzQ3NzEsDQogICAgLTAuMDA2MTMwOTI5OTk5NDUwOTI4NSwNCiAgICAtMC4wMDE4MzU2OTQzNDc3NjI3MDM1LA0KICAgIC0wLjAwNjY5MDk1OTk4MDYzOTEzMywNCiAgICAtMC4wMTY5NzU5MDczMzU4NzczMjQsDQogICAgLTAuMDE1NDc2OTM1NDg0OTg3MDk2LA0KICAgIDAuMTA5OTYwNTc0NTE2MzUwNjksDQogICAgLTAuMDE2NjU1MDU1NjY0NDQ0MSwNCiAgICAwLjAwNjAxNTAxNTcyMzAxODUzODYsDQogICAgMC4wMzcxMTAzMjc1NTUwNTQwMTUsDQogICAgMC4xMjUzNjYzMzQzNDcyMTIzNywNCiAgICAtMC4wMDA4NTgxODk0OTExNTY3MDk4LA0KICAgIDAuMDE3NDY3NDcwODU3MjU2MTY0LA0KICAgIC0wLjA2MzkxODk3MzA1MTU4MzQ1LA0KICAgIC0wLjA0NjMwNzk0MjcyMTE4MzM0LA0KICAgIDAuMDA3MDQ2MDU4NTQzMzU2NzAxLA0KICAgIDAuMDg3MjEzNzE5NTUwMTU5MTksDQogICAgLTAuMzk2NDc3OTk3MTcxNTU3MywNCiAgICAwLjE0MDY0MDY0Nzg0NTkwMTM2LA0KICAgIC0wLjA3NDc5MjAwNjI0NzAzODY5LA0KICAgIC0wLjA2MDIxMTY5NDU2OTUzMTA0MywNCiAgICAtMC4wNzIzNDI1MjgzNjM5NDM1NSwNCiAgICAtMC4xMzM2Njc2NjgyMTI0MjI4NywNCiAgICAtMC4wMTIxNDM0MDA0MTIzMzg3NSwNCiAgICAwLjAzNDI5ODA0MjE0NzAwMTI1LA0KICAgIDAuMDkyOTAwNzMyNDI0MzEwMjgsDQogICAgMC4wOTI5MDA3MzI0MjQzMTAyOCwNCiAgICAwLjA5MjkwMDczMjQyNDMxMDI4LA0KICAgIDAuMDkyOTAwNzMyNDI0MzEwMjgsDQogICAgLTAuMDA1MTQwNDMwNTMxMDg4NjIxLA0KICAgIC0wLjEzMjMzNzE1NTM0NzQ4MzQ3LA0KICAgIDIuMTg2MDY5ODM0MDYwNTQxMywNCiAgICAtMC4wMDEwMjY2MDQ1MzExMDY0Nzg0LA0KICAgIDAuMDA0NTQ1MzkwNjY1ODAwMjI3LA0KICAgIDAuMDU1NzI0MTU3NTU4ODc4MjksDQogICAgMC45MTM0NDI1ODI0OTgxNzAxLA0KICAgIDAuMDg1MDgyNDk2NTg2NzIzNywNCiAgICAtMC4wMDAyMzczNTY3NzcwODc2MjYzOCwNCiAgICAwLjM4OTY1MDQxNDM1NzkyNzI0LA0KICAgIDAuMTE0MTI2MjM0Mzk1OTA0ODQsDQogICAgMC4wNDEzMjExOTkzODM0OTM4MTYsDQogICAgMC4wMDI3MzEwNzcxNTQyNTI1MzcsDQogICAgLTAuMDA5MjkwNDM2NjQ5MTk4NTIyLA0KICAgIC0wLjA3NzY2MzIzODMyMTI1NTcsDQogICAgMC4wNDg1Nzk4MTEzNTA3NzMwOSwNCiAgICAwLjAwMTI3MzkwNDM1MzQ5MTAwMzQsDQogICAgLTAuMDI1MDUzMjI4Mjk1NTU0MzA0LA0KICAgIC0yLjIxMjk5NDA5OTkzMTg1MDUsDQogICAgLTAuMDM4NzQ1ODYzMTc2NjY0MjcsDQogICAgLTAuMDE4NTgwMTA2OTQ0ODExMTAzLA0KICAgIC0wLjEwMTM4MjQ5NTgyNjEzOTk5LA0KICAgIC0wLjg4MTQ5ODMzODU5NjU1MjEsDQogICAgLTAuMDY2NzQ4MTIxNjU4Nzk4MzgsDQogICAgMC4wMDY3MzA4MDM2OTU4MDM3ODEsDQogICAgLTAuNDM0MzQ3NTg2ODAzMDE4LA0KICAgIC0wLjA5NTMzODcxNjU5MjA0NTM2LA0KICAgIC0wLjAyMzQ1NTY5Njk0MDgxNjkyLA0KICAgIDAuMDE3NDUwODQ1MTQxNDcwNTYsDQogICAgLTAuMDQzODE1NzU2MjI3NzM5MzI1LA0KICAgIDAuMDc5MTcyNzIwMTUwMTM1OTUsDQogICAgLTAuMDExODMwOTY1OTk1MjU2MTAyLA0KICAgIDAuMDI3MDc1NzkyNDEyNzUyODkNCiAgIF0sDQogICBbDQogICAgMC4wMjgxNzgxMTYwNzU3MzkzNSwNCiAgICAtMC4xNDczOTgyMzUwNTIzNTgwOCwNCiAgICAtMC4wODcwODY4Njc2NTc4OTEyLA0KICAgIC0wLjE3MDcxNTE1NTE2ODY4NTEsDQogICAgMC4wNjQ4NzkxNzkxNDAwMjY1NywNCiAgICAtMC4wMzY5NTk0MzI0OTc2MjkyNDQsDQogICAgLTAuMDgzNzQwMTU4NDc2MDA5NDYsDQogICAgMC4wMjIxODQ0MzA5OTQ5Nzk5ODUsDQogICAgLTAuMDg3NDA0OTc0MzA1MjM0MzksDQogICAgMC4xMDU0Nzk4NzE1NDY5MzMzOSwNCiAgICAtMC4wMzAxMjU3MjU4MjkxNTUzNCwNCiAgICAwLjA0NjI3MTEzODkyMzE0NDcyLA0KICAgIC0wLjEyNDYyODM4OTQ0OTcyODAyLA0KICAgIDAuMDk2NDc5NjMwNzQ0Nzg2NTIsDQogICAgMC4xMzg2NTAwMTUwMzMwMzE4LA0KICAgIDAuMTQxNDQ1NTI5NjM5MDg0NDQsDQogICAgLTAuMDM2MDM5ODQ0NDY2ODQwOTM1LA0KICAgIC0wLjA3MzQwMDkwNjMxNjUxNTk3LA0KICAgIC0wLjAxNzQzMTEzNzIxNjI0ODg1LA0KICAgIDAuMTIzNzgxNjg3NDgwNTkwNzYsDQogICAgMC4wMTc2NTQ2MjkxNDM2NTMwNywNCiAgICAwLjAzMzM3Mzk3NDg3MTgxMDg0LA0KICAgIDAuMTQwNTA4NTk2NTA2MTM0MTIsDQogICAgMC4zNjI0NTQyMzE1NDM1MDY4NywNCiAgICAtMC4xNDk0OTc0ODY1NDIxOTAzMywNCiAgICAtMC4wMzExMTEwMzQzNzQwMTgxMDQsDQogICAgMC4wOTgxOTI4MDkzNTMyNTczNSwNCiAgICAwLjE0OTc0MjYzNzQ0Mzg3MTI2LA0KICAgIC0wLjUyNDE5NzU2OTQ4NTYxMzQsDQogICAgLTAuMjIyODY4MjI4NTY4OTU1NzUsDQogICAgMC4xNjI3NTMyNzE5MTg5NjA5NywNCiAgICAwLjI2MjI0MjU4MjA5Mzg4MTA3LA0KICAgIC0wLjA3MTU4NzQ4NDYwOTY5OTQ2LA0KICAgIDAuMDY0NDAzODY2NjE0NjExMTcsDQogICAgMC4wNDI2MjI2ODM2NTE5NDg3MSwNCiAgICAwLjA1NTMzMTQzMzEyNDMxODI1LA0KICAgIC0wLjA0MjgxOTgxMTM0OTcxODcwNSwNCiAgICAwLjAxMDMxNDc1MTMyNTkxNDQwNSwNCiAgICAwLjAzNDQ3Mzc0OTg4MTc1MDEsDQogICAgMC4wNjMwMDA1OTA4NzY5MTA0LA0KICAgIC0wLjAyMjE1MDEyNjk0NDUzMjQzOCwNCiAgICAtMC4wMjEzMzc1NDQ2MzYxMTA0NDIsDQogICAgMC4wMTE2ODUwNTgxOTc1MTQyMzYsDQogICAgMC4wNDExMTEyMDAzMTU4ODEyMywNCiAgICAtMC4wMzM1NTA3Nzk0NTYzNjM5MzYsDQogICAgLTAuMDMyNjc5MzY4MDg2NjE4ODksDQogICAgMC4wMDMyMTc0NDY0NDEwMDE5NzcyLA0KICAgIDAuMDE1NTg0NjIzNjQwMTI2MjgsDQogICAgLTAuMTI2MTk2MzM4NzUyNzY0MzQsDQogICAgLTAuMDExODE4ODUxNDI1NDMxOTM2LA0KICAgIDAuMDA1MjIzODIwNTA5MzU0ODM2LA0KICAgIDAuMDcxNjYzNDA3NzcwODY0MDUsDQogICAgLTAuMDI2OTI1MDgyMjkwNjg2NTkyLA0KICAgIC0wLjAyNDE3OTA4NDU5MzI2MDg3LA0KICAgIC0wLjA1MjMxNzI3Mjk1NzYwNDQ0NSwNCiAgICAtMC4wMDYxMTMzODYyMjI5NTM3LA0KICAgIDAuMDkwMzY0NTY4OTU4NTAwMDYsDQogICAgMC4xMjk3MTMzMjYyMDY1NTEwMiwNCiAgICAtMC4wOTQzNjIwMDU3NTU2MzYzMywNCiAgICAwLjQwODg3MDQ0MjI4NTI3MjMsDQogICAgLTAuMDkxOTQ2MzMyNjYwNDgxODEsDQogICAgMC4wMTU2NDUxNDkzNTE1MTAxOSwNCiAgICAwLjA0MTk3MzE1Mzg4NjMyMTUxLA0KICAgIC0wLjA0MDUxNzc2NzA4ODU2MzI1LA0KICAgIC0wLjA3NDI2NTk1MDAyNjI3MDU4LA0KICAgIC0wLjA1NTU2NjE1MDI5MjA1NDUsDQogICAgLTAuMTU2ODQwNDYzOTQ5NzY1NzUsDQogICAgLTAuMDM5MTE2MzAwNTI2NzE0NjksDQogICAgLTAuMDM5MTE2MzAwNTI2NzE0NjksDQogICAgLTAuMDM5MTE2MzAwNTI2NzE0NjksDQogICAgLTAuMDM5MTE2MzAwNTI2NzE0NjksDQogICAgMC4xNjI4MTgzNDEwNDg5OTEwNywNCiAgICAtMC4wMDM0ODkwODU5MTM1OTM1MDE1LA0KICAgIC0yLjg3MDk2ODA0MTg2MjcxNiwNCiAgICAtMC4wMDM1NDA5MTkzMzQ5NTk0NTczLA0KICAgIDAuMTE2NzQ1MDc1OTQ3MzAxMjYsDQogICAgLTAuNDcwNzgwNjgxOTg1NTQ4MDcsDQogICAgMC4xNzc3NzM5NzU2MzE4ODk5MywNCiAgICAtMC4yMTIzNjE2Nzg5MDM3ODIyNCwNCiAgICAtMC4wMjczNTA1NjcwNjk0NjY2ODUsDQogICAgLTAuMjc5MzUyNjIxNjMzMDU5NDYsDQogICAgLTAuMDU1Nzk4MzExNDAzNTg3MDgsDQogICAgMC4xMDQ2MzYwNjI5NTM5MTU3NCwNCiAgICAtMC4xMTQ4MDQ5MDUzNzE3Njc1LA0KICAgIDAuMDEzNzk4Nzk1NTgzMDg1ODUsDQogICAgMC4xMDAwNjI1OTY4MDg0OTk5NywNCiAgICAtMC4xMDA2NzE0ODIzMTQyNTUyNywNCiAgICAtMC4wMTYxMjI1MTA5Nzg1NjY3ODYsDQogICAgLTAuMDAzNTc3MjgwODcxMzg0NTkzLA0KICAgIDMuMDcwNTE1NjU1NTg5MzIxLA0KICAgIDAuMDIzOTg5NDA4NzcxOTQ1MDk1LA0KICAgIC0wLjAyMDE5NzQ4NjQ2NDg4MDAyLA0KICAgIDAuMzkxMzgzNjI4OTYxNTg2MiwNCiAgICAtMC4wMjE4MTk2MzI3NjgzODA3ODUsDQogICAgMC4yMzc5NDMxMTgzMTU5NDc4MywNCiAgICAwLjAyNDQ0NTE2OTMxNjYwOTM1LA0KICAgIDAuMjk1MzA4NDMyNzU1NDg3MSwNCiAgICAwLjA1OTQyOTMxMjU1MTczMTg0LA0KICAgIC0wLjA5MjAyOTMxMDkzODY1ODkzLA0KICAgIDAuMDY4MTY2ODUzOTQ5MDAzNDIsDQogICAgLTAuMDA2MzU5NDE1MDg4MzM1MzYzLA0KICAgIC0wLjA5MTgxNjg4NDM2NDQ5OTQyLA0KICAgIDAuMDc1ODQ1MjI0MzY3MDgwODgsDQogICAgLTAuMDExMDU1MjM2ODA4MzQ4Mjg5DQogICBdDQogIF0sDQogICJpbnRlcmNlcHQiOiBbDQogICAxLjIzMTY4ODczODQ5NDQ2NywNCiAgIC0yLjMwNzE2OTA3ODc3MDEzNTMsDQogICAxLjIxMDI3ODUyMDc5MzkwNDQsDQogICAtMC4xMzQ3OTgxODA1MTA4ODQ0Ng0KICBdDQogfSwNCiAidmFsdWUiOiB7DQogICJjb2VmIjogWw0KICAgLTE4NjcyLjQyMDQzODk1MDc3MiwNCiAgIDUzODcuMTI2OTkxMjA5NTQ5LA0KICAgMzY3OS42NDEzMTA0MzA3Nzg1LA0KICAgMzk1My43MTYwMTk5ODA1MTcsDQogICAtMTc0OTEuODMwNjk4MTcwNjA1LA0KICAgMzkyOC40NTY0ODEwMjcyNTE0LA0KICAgMjM2MS43MDY5OTM1NzMyODEsDQogICA4NTYuNDQ0MTE1NDQ1NDU1MywNCiAgIDcyNzQuMDcyMTkzMDk3MjgzLA0KICAgLTYyNS41NTA5NzcyODcwMDg0LA0KICAgNDMuNzA4MjUxNDUyMzczODIsDQogICAtMzc3MS4xMzUwNDM5MTEzODUsDQogICA0MjIzLjgxOTEyMjAxMjQ5MiwNCiAgIDEzNjIuMzE4NjU2NzQ2MzM0NywNCiAgIC00NjkuMTc0MjMyOTI3Mzg3NDQsDQogICAtNDk4LjIwNjk0OTYxNDI3MzksDQogICAtMTkxODAuNzY4NjU0MzIwMzYsDQogICAtMzY4MC40ODc2NTU5MDg2MDgzLA0KICAgLTUuODk4NDc0MjQzMjMzODk0LA0KICAgMTA5NS41ODM4NDAzNDgyMzIzLA0KICAgLTcxMTUuODg0MzcxMTQ2NzQ5LA0KICAgLTIwMi41NDI5Nzc2NTcwOTQ1LA0KICAgLTExODkuMDY3MjA3ODA1NDczMSwNCiAgIDM3Ni4wMDQ3MDUyOTMyNjA3NywNCiAgIC05MDkuODgwMTAwMzc2OTU0NCwNCiAgIC01MjIuMDU0NTYxMTgxNTg1MSwNCiAgIC0zNjguMTgzMTM5ODA1NDExNSwNCiAgIC0xMTI4LjYzMzcwNTk1Mjg5MTcsDQogICAtMTguODk4OTY0Mzk2NTgyODYyLA0KICAgLTE3MC45ODg1NTY2NDY5MDU3MiwNCiAgIC0zNTkuMDE5MzExNTgwOTgzNSwNCiAgIC0yNjcuNjYwNDMzNDQ5NzEyNzQsDQogICAtMTM4Ni4zMDA1MjAzMTE0NjU4LA0KICAgMTcyOS4xODM4OTc0Nzc2NDE1LA0KICAgLTI0MC4wNzI5ODU0OTgyOTc5OCwNCiAgIC0xODU2LjI3ODgxMTIzNTQzNDcsDQogICA0ODMxLjU2NDUzNzQ4NDk1MywNCiAgIC0yMDEyLjQ3MjUyMDY0MTE0NTEsDQogICAtMTg1NC40Mjg2OTM4MDYzNjU2LA0KICAgLTk3LjkxMjgxNTE5NzI3MzY5LA0KICAgLTgxOS4wODYyMjQxNTUzOTQ3LA0KICAgLTQ3OS43ODkxNzMxNTA2MDc0LA0KICAgLTQzOC42OTk0NTA3NzE3MjcsDQogICAtNDE5OS40NDIyNDMyMTE3NzIsDQogICAtMTAzNS41MTE0ODIyNjEyMzY2LA0KICAgLTk5NS40MTQzMTMwNTMzMzQ4LA0KICAgLTExNTkuMjI1NTc0OTMzMDkyNywNCiAgIC05MTIuMjczMjg2MjQ0ODgyOCwNCiAgIC0yNTAyLjQ4MTM5NTk0NTIxMDQsDQogICAtNDU4My44Mzc2NzA2NDYwNzQsDQogICAyNTAzLjk0MDIwODM4NjEzODIsDQogICAyMzIxLjE3NzgzMzQ4NTQ3NTcsDQogICAtOTc2My44OTY0MjQzMzIwNTksDQogICA0MjE4LjIwMzk3Njg5NDUwMiwNCiAgIDI4MjAuMjU2MzI0NjYwNTQ2LA0KICAgNjk0LjQ3OTE5MTEyNTk0MjYsDQogICAtMTEzNTUuMzA0NTMwNjgzOTY1LA0KICAgLTI2NTUuODY0MDgyNjY5MTYyLA0KICAgLTIxNTAuMjY2MDYzMzcwOTM3NCwNCiAgIC04OTMuNjAyNDIxMzUzMjQ0OCwNCiAgIC04NTEuMTE5Mzk1OTA2OTQyNSwNCiAgIDM4MDguMDIxMzU0MTM5ODU0MywNCiAgIDgwNjEuMzg0MjY2MzM3NTU3LA0KICAgMTQ1ODUuNDU5NzY2NjQxNzgxLA0KICAgMTc3MjcuNDM1MjIxMzM0NjEsDQogICAtMjU5Mi45NTA4OTg3MDUyNjA0LA0KICAgLTQ2NjguNzU2NDgzMDE2ODE5LA0KICAgLTg3MDcuMzI3NDQyNjIzOTc1LA0KICAgLTg3MDcuMzI3NDQyNjI0MzM3LA0KICAgLTg3MDcuMzI3NDQyNjI1NjY4LA0KICAgLTg3MDcuMzI3NDQyNjI3MDYyLA0KICAgLTM4OTMuNjUxODM4NjM4MzAwNCwNCiAgIC0xMjE0MTgyNi44MDMwNjIzNDIsDQogICAtNTkzNjguMzg2MzA1MDE4ODEsDQogICAtMzQwNy4zNzcxNDE1ODAxMzI1LA0KICAgLTE1OTMuNjcyMTExODI1NTI3LA0KICAgLTI2NzM1NDQuMjI4NjEwNDE2LA0KICAgLTQ2NTUyLjgyMzc2NTEzODgxLA0KICAgLTU5NTEuNDA3OTU1OTQwOTIxLA0KICAgOTI3LjcyMzIwMjcyMzMzNiwNCiAgIC0zMTY0OS42MzE4MTMwMTcwMjIsDQogICAtNzExNC45OTYyMDE2NDc0NjksDQogICAtMzE2Mi45NDgxODkwOTM3NDA0LA0KICAgMzE5Ny42NDIxNDg5NTA0NjM3LA0KICAgLTI3MDUuOTc5NjQwNjM5MDA5LA0KICAgLTc1OTAuODg4MzUzNTczMDgzLA0KICAgLTE0MjguODMyNTQwMTU1OTMyNywNCiAgIC02NjYuNjIxOTE1NjIzMjY2LA0KICAgLTEyMzQ2OTM2LjMxNjM3NDgzNiwNCiAgIC0yNTE4OTcuNzY0MzI4ODUzNSwNCiAgIC03NjYuMTg1MzA3NzAxMTYyNywNCiAgIDYzNS43Nzg4OTkwNzY5NTE2LA0KICAgLTMzNzg5NzAuOTc5MzI2Mjc5LA0KICAgLTk5MDQwLjE4NDM4Nzg4NDEzLA0KICAgMTA0My43Nzg3NzAxODY2ODUsDQogICAtMTAwNy43MzU0MzU4Mjc1MDUzLA0KICAgLTM2NjIuNDA5Mjk1NDI3MTU5LA0KICAgODU1LjgyNDAxMjAxMTIzMzEsDQogICAxMjU5Ljc5MzI3MDYzNzk2NzcsDQogICAtMTcyNS44MjM0MDcyNTAzMTA1LA0KICAgMjExMS4zODU0NzIwMjI2MDIsDQogICAzNTU2LjA1MzgwMDc2MzQwMjMsDQogICA2NjUuNzIxMTA2NTc1MTI3NywNCiAgIDIxMS4zMTM2MjI5OTU3MDk5NQ0KICBdLA0KICAiaW50ZXJjZXB0IjogLTUwNTUxMjc2Ljk3Njk1NDE4LA0KICAidGFyZ2V0IjogImV2YWwiDQogfSwNCiAic2NhbGVyIjogew0KICAibWVhbiI6IFsNCiAgIDAuNzk5MDA5MzkxNTIxMDc3MiwNCiAgIDAuNDA1NzU1Mjc4NzgxNzMxOSwNCiAgIDAuMTgyNzM0MTYzNjU1MTM5MywNCiAgIDAuMTA1MzM2MTA1NzUzMjYzOTUsDQogICAwLjYzMDE1OTk5NTkwNzgwOSwNCiAgIDAuNDAyNTUwNTQ2MDA4Mjg5MjcsDQogICAwLjE2NzY3MzQyNDE4OTM2NTMsDQogICAwLjA2NDA3NTM5Njk4MDYyOTk3LA0KICAgMC4zMTUxODYyMjA1NTIwNTAxLA0KICAgMC4yMTg0MjczNjM5MDQzMzAxOCwNCiAgIDAuMTA4MzA2NzI3NTMxNTkyNzMsDQogICAwLjA0NTIzMDk2NjQ0NTA2NzksDQogICAwLjE5MDQzODc2MjUyMTk0OTMzLA0KICAgMC4xMDc4Njg1OTY5Mjg5Njc4OSwNCiAgIDAuMDY2MjIyNzE4Mzk1NzczNDgsDQogICAwLjA0NjkxMTg3MTM1MzI3MDU0LA0KICAgMC4wMTMzMzk1MTIwOTgyNDIzNjIsDQogICAwLjA2ODQwNTU0NzY0ODIwNzYxLA0KICAgMC4xOTQ3ODk5NzcxNjA2MzY4NywNCiAgIDAuMzUwOTU4MjYwMjM2MzM3NzUsDQogICAwLjAxNzIxODg5Mzc4MDQxMTExLA0KICAgMC4wNTUwNzI2NTU2NTUyMjQ5MiwNCiAgIDAuMjY2NjI0NzM5MzMzMzU1NCwNCiAgIDAuNTYyMjM4OTE5NTk4ODIxNywNCiAgIDAuMDY1MjM0NTE3MjI4ODIzOTQsDQogICAwLjE1ODQ1ODgzOTQ5NTU0Nzk4LA0KICAgMC40NDA2MDc3MjU2NjI4MzgsDQogICAwLjY2OTg4ODQ1MTIyNjM3NDUsDQogICAwLjE0NTgwMTE5ODIzOTA1MiwNCiAgIDAuMzc5NTc2OTc1MjczOTA2OSwNCiAgIDAuNTY4MTM3NDMzMzg1MTkwOCwNCiAgIDAuNjM1MzY0NjAyMjk3MTc2NSwNCiAgIDAuOTcyMjc0OTk5MTcyNDg2OCwNCiAgIDAuMDAzOTEyNDgyMjA4NDY3MTE0LA0KICAgMC4wMDEyMjQ3MTk0NzMwMzk2MjEzLA0KICAgMC4wMDE3ODA4MDgzMTQ4NTIyMDYyLA0KICAgMC4wMjUyOTU0MjIxOTcyMTI5MzUsDQogICAwLjAwMzQ5NTQxNTU3NzEwNzY3NiwNCiAgIDAuMDAxMDMyNzM2NDIwNTA5MDg2MSwNCiAgIDAuMDAxMTc4Mzc4NzM2MjIxOTA2LA0KICAgMC4wMDMwMTg3Njc5OTg0MTExNzUsDQogICAwLjAwMDU4OTE4OTM2ODExMDk1MywNCiAgIDAuMDAwNDU2Nzg3MjYyOTE3NDgwNCwNCiAgIDAuMDAwOTA2OTU0NDIwNTc1Mjg3MSwNCiAgIDAuMDAyMjUwODM1Nzg4Mjg5MDM0LA0KICAgMC4wMDEwMTk0OTYyMDk5ODk3Mzg5LA0KICAgMC4wMDA3MDE3MzExNTc1MjU0MDQ2LA0KICAgMC4wMDEyNjQ0NDAxMDQ1OTc2NjMxLA0KICAgMC4zNzMyMDg3MzQ5Mjc5MDg0NiwNCiAgIDAuMzE2MTE0ODQwNzcxNDIyLA0KICAgMC4xNzE3ODc4MTk2MDgxNTUxNywNCiAgIDAuMTAyODYwNDg3Mjk5OTY1NTgsDQogICAwLjQ4MzY5ODU5MjYyNTg0MjUsDQogICAwLjI4MzY1MDQ0NjQwNTcxODcsDQogICAwLjEzMTIzNDI1ODQ0Mjg5MjUyLA0KICAgMC4wNjUzODg1ODUxMzMwOTQ0LA0KICAgMC44MDgyNzU3MzM0MDEzNDEyLA0KICAgMC4yODY5ODIzOTA1MjAwMDkzLA0KICAgMC4xOTAyMDc3NjI4ODc1MzM5LA0KICAgMC40MzcxOTQ3ODU1NjM3NTU3NCwNCiAgIDAuMDY1NTY0MTQzMzAzMjEwNTcsDQogICAwLjIyNDkzNjY5NTI0MzQ1NDM2LA0KICAgMC4xNjgzMjkwMDI2ODExNDI2MiwNCiAgIDAuMTI2Mzg2MDg0NTM4NzQ0MTcsDQogICAwLjA5MTk1MTYwNzAzMDU1MTc5LA0KICAgMC45NzcxNjA2MzY4NTQxMjYsDQogICAwLjAzNTE3OTIzOTM0OTkwNTY2LA0KICAgMS42NDkwNTA4MTQxOTc3NDA3LA0KICAgMS42NDkwNTA4MTQxOTc3NDA3LA0KICAgMS42NDkwNTA4MTQxOTc3NDA3LA0KICAgMS42NDkwNTA4MTQxOTc3NDA3LA0KICAgMC40NDgzODkwNTc1Njc3OTAyNCwNCiAgIDQyLjg5NDM1MjYwMTc1MzI1NSwNCiAgIDAuMjM0MDgyNjI0MTAzODIzNTgsDQogICAwLjAwMTc3MDMzOTQzOTI3NjU1NzUsDQogICA0LjM3ODI3MjgxNDU0MDY0OTRlLTA1LA0KICAgNy4zMDQ1NTUyMjQ5NDU1ODQ1LA0KICAgMC4xMDI1MjM1OTQ1MDUzMDY0LA0KICAgMC4wMDA5MjM3Nzc3NDk4MjU5MTE1LA0KICAgMS4zMjk4OTk3MDU0MDU5ODhlLTA1LA0KICAgMC4wMjE5NzM3MjI4NDI2NjkwMDUsDQogICAwLjAwMDcxMDI0ODEwODMwNDcwNjcsDQogICAxLjUzNDU4Mjc2Nzg2NjA2NzVlLTA1LA0KICAgNC44MTAyMjE0NDI1MjI5NzVlLTA2LA0KICAgMC4wMDAyMDk2NTMzMzE1Njc5MzM5NCwNCiAgIDYuNjIwODIwMjMxMDQ1MjQ1NWUtMDYsDQogICAzLjYzOTg2NjI3Mzg3NTQ3M2UtMDYsDQogICAyLjIzNDczNTY5MjI5ODY0MzhlLTA2LA0KICAgNDIuODkwMzk5MzEzMDA0ODcsDQogICAwLjIyOTU1NDA5NzU2NzExOTI1LA0KICAgMC4wMDEwNDQ5MTMxNzczMTk3MjQ2LA0KICAgNi42ODU3NzY3MDM4NDk4MzM1ZS0wNiwNCiAgIDcuMjk1NTYwMTA0NzA0NDUsDQogICAwLjA5OTg4MTI4MDY0NjEyMTI3LA0KICAgMC4wMDA2MTA5MjIzNzkyNjU5MzYyLA0KICAgMi4yNDgwODE4MjQ1MDEwMjdlLTA2LA0KICAgMC4wMTk5NzU1NjE5NjA4ODczMjcsDQogICAwLjAwMDUzMDY5MzA1ODgxOTgwOCwNCiAgIDcuOTE5NTUyNDgwODg0MDI2ZS0wNiwNCiAgIDkuOTc3ODIyNjQ3MzgwMDgyZS0wNywNCiAgIDAuMDAwMTA1NDMwMjA3NTQwMzEwNDIsDQogICAyLjM3ODU3NzMzOTM3OTU2MTRlLTA2LA0KICAgOC42ODEzNDEyMzMzMjU4MTRlLTA3LA0KICAgMS41NTkxNjcxOTA3NTgzNTI1ZS0wNw0KICBdLA0KICAic3RkIjogWw0KICAgMC4xNjcxMTI4MTU4NTg2NTA1LA0KICAgMC4yMTA0MTQzMzEyNzU1NzgsDQogICAwLjEzNjYxNzk1NTIyMzY1OTM4LA0KICAgMC4wOTkwMDM5ODMwNzY0NDY1OSwNCiAgIDAuMTg2ODUzNTQ3MjM0NzAwMjcsDQogICAwLjE5MzM0NjYwMTE2NDY2ODQ4LA0KICAgMC4xNDY5NTQyNjMzNzAwMDM3OCwNCiAgIDAuMDg3ODYxMjY3MTYxMzk5NjgsDQogICAwLjE2MzEwNTQ4MTcyMjUxMjkzLA0KICAgMC4xNTMxNjU0ODg2MDIyNTU4NCwNCiAgIDAuMTI2MzkzMTYwMzIxNTI4MzYsDQogICAwLjA3NzQ4Mzk5ODIwMTUwODY2LA0KICAgMC4xMjQxNzI1MDQ3NTU1ODcwNSwNCiAgIDAuMTEyMjE0NzI5NzA5NDcyNDUsDQogICAwLjA5MzQ2MjY3NjYzMjMzMTUsDQogICAwLjA3MTcyODgwNjc1NTEyMjk4LA0KICAgMC4xMTQ3MjM4ODM4MDQ0Nzk1NCwNCiAgIDAuMjUyNDQwNTQ0ODc5ODQwNywNCiAgIDAuMzk2MDM4OTM5OTUxOTU4MiwNCiAgIDAuNDc3MjY5OTAyNDczOTk5NzUsDQogICAwLjEzMDA4NjEzODY4MjcyOTc4LA0KICAgMC4yMjgxMjIwMjQ5MjEzMDc2OCwNCiAgIDAuNDQyMTk0NTEzNDMxNzUwNCwNCiAgIDAuNDk2MTExMTk0MDc1MTk4NTUsDQogICAwLjI0NjkzOTIxMzE0OTIxNzI3LA0KICAgMC4zNjUxNzA2OTM4OTY3NjIwNCwNCiAgIDAuNDk2NDYwMDI2MzM1MDE5ODQsDQogICAwLjQ3MDI1MzAzMjAzNjM3ODIsDQogICAwLjM1MjkwNjc5OTA3MjAwNTMsDQogICAwLjQ4NTI4MTY2NTc1MjY0ODMsDQogICAwLjQ5NTMzNTUzMjkxODgzODcsDQogICAwLjQ4MTMyNzc3MjM2MDE3NDIsDQogICAwLjE2NDE4MzgxNTE0ODEzMDk2LA0KICAgMC4wNjI0MjczNTUzMTM0MDkwNCwNCiAgIDAuMDM0OTc0NTU1NTQwMzg5MjMsDQogICAwLjA0MjE2MjAzMzExNzQzNTMzNCwNCiAgIDAuMTU3MDIwOTAyNDcxOTAxNjcsDQogICAwLjA1OTAxODYyMTE4OTA3MjI2NSwNCiAgIDAuMDMyMTE5NjE4MjQxNzIyMzc0LA0KICAgMC4wMzQzMDcyOTAxODQwNzE3MzQsDQogICAwLjA1NDg2MDMyMjk4NjU5NDQ0LA0KICAgMC4wMjQyNjYwNzE0NTc4NTcyNDIsDQogICAwLjAyMTM2NzcwMDExNzU2Nzg3MiwNCiAgIDAuMDMwMTAyMDI0MDg5MDA1ODcsDQogICAwLjA0NzM4OTU1MDgxNTk0OTc1LA0KICAgMC4wMzE5MTMyNzA1NTQyMzQ3ODQsDQogICAwLjAyNjQ4MDkxMjU3Njk2OTQ3OCwNCiAgIDAuMDM1NTM2NDc4MzgyMzczNiwNCiAgIDAuMTA5MTY0OTg3Mjc0NTE4MTEsDQogICAwLjExMzc5OTA2NTE4OTI5ODMzLA0KICAgMC4wODAyNjg0OTE3OTE1MDMsDQogICAwLjA2NDM4MjAxMDE1Mjk4OTk2LA0KICAgMC4xMTk3NzUxMjcyNzk5Nzk4OCwNCiAgIDAuMTE1NTc4OTIwMjk5Njg3MDgsDQogICAwLjA3MTkyOTgxNTk3MjI1MDc5LA0KICAgMC4wNDk5NDUxNTk4MTkwMzI2NCwNCiAgIDAuMTM2NzYxMTk2ODQwMTc1NjgsDQogICAwLjEyODE0NDYxNjgxOTczNjE4LA0KICAgMC4wMzk3MjI4ODcyNjU0NDgyNSwNCiAgIDAuMTM3MjIyMzIyNzc4NzgxODgsDQogICAwLjA0NzM4NDg5OTAyMjE2NTk4NSwNCiAgIDAuMDk3NTE3MjY0NDU3OTUyODIsDQogICAwLjA4MDQxMDk1Mjk2OTAyOTY3LA0KICAgMC4wNjU5MjAxODU1NDIzNDEyNSwNCiAgIDAuMDU1NjAwODI0MTcwMDM1MjMsDQogICAwLjE0OTM5MTE4NjYxMDY4NTQzLA0KICAgMC4xODQyMzI2MjU5NjEyMDk5NiwNCiAgIDAuMzkzNDg3OTIyNDc0OTE1MTUsDQogICAwLjM5MzQ4NzkyMjQ3NDkxNTE1LA0KICAgMC4zOTM0ODc5MjI0NzQ5MTUxNSwNCiAgIDAuMzkzNDg3OTIyNDc0OTE1MTUsDQogICAwLjEwMDYxNDEyMDQxMTY3OTI4LA0KICAgMjQuNTE2ODE4MjM2MzY4ODg4LA0KICAgMC4yOTY5ODk2ODI4NDUzMzE2NywNCiAgIDAuMDAyNDE2ODY5NjcxNDI0Mzk0NywNCiAgIDUuNTQyNDcxNzQzMjY0MjI5NmUtMDUsDQogICA2LjA1MzA4MjU0MzQxMjAxNCwNCiAgIDAuMTMyMDMzNzg0MTAwNjcsDQogICAwLjAwMTc4MTA4NzQ5OTM2ODczMTcsDQogICAyLjgzNDc0MjY2MzA4MjU3OTJlLTA1LA0KICAgMC4wMzAxMDI4NzI4ODY2MDY2OCwNCiAgIDAuMDAxNDQyMzM2MDc5NjA1OTQyLA0KICAgMy4zOTkyMTU0Nzg2OTM0OTU0ZS0wNSwNCiAgIDEuMzI1MDU3MDg2MDc1MTg1N2UtMDUsDQogICAwLjAwMDIzNzUxMTQyMjM4NDE1NjYsDQogICAxLjY0Nzk0MDU2MzU2NTM5MzhlLTA1LA0KICAgNy43MDA0MDEzOTgwMjgyMTVlLTA2LA0KICAgNC4yMzI2NzU5Mzk0MDY4NDFlLTA2LA0KICAgMjQuNTIzNzAzMTc3MTYwNjI3LA0KICAgMC4zMDAzMTk4NzY0MTc0MDA1NCwNCiAgIDAuMDAyNjA1OTM3NDY5MDA3NDk3OCwNCiAgIDQuNTQ1MzMzOTAwNjk5MzNlLTA1LA0KICAgNi4wNjM3Njk2MDA5Mjc5MTUsDQogICAwLjEzMzkxNjk2MTMzOTI5MjQ2LA0KICAgMC4wMDE4NTEyNzE2NTA4MjAwNDksDQogICAyLjQzNDA3NzI5NDM5NzkyNTJlLTA1LA0KICAgMC4wMzEyNTc4ODUyMDIzMTU4MiwNCiAgIDAuMDAxNDk0NzQ4Nzg2MjU2NTEzOCwNCiAgIDMuNDI1OTUwNzEyOTM3MTUxZS0wNSwNCiAgIDEuMTcwOTIyNTgzODA1OTk3ZS0wNSwNCiAgIDAuMDAwMjYzMzMyMDg5MzUwNjI0MiwNCiAgIDEuNjM1OTgzMDExNTc5Mzk3ZS0wNSwNCiAgIDYuODI0NzUxNzA3MjA0OTU2ZS0wNiwNCiAgIDIuNzM4Njc5Njg1MzY4Nzk4ZS0wNg0KICBdDQogfSwNCiAibWV0YSI6IHsNCiAgInRyYWluZWRfYXQiOiAiMjAyNi0xMS0xNiAwMzoyODo1NyIsDQogICJ0ZWFjaGVyIjogew0KICAgImRlcHRoIjogMywNCiAgICJjZWxsX3NhbXBsZXMiOiA4LA0KICAgImdhbWVzIjogMjAwLA0KICAgInNlZWQiOiAwDQogIH0sDQogICJzdGF0ZXMiOiAxODg4MTgsDQogICJ0cmFpbl9zdGF0ZXMiOiAxNTEwNTUsDQogICJ2YWx1ZV90YXJnZXQiOiAic2VhcmNoIGhlYWQ6IHRlYWNoZXIgZXZhbHVhdGlvbiAobmVnYXRlZCk7IHJlcG9ydGluZyBoZWFkOiBtb3ZlcyB0byBhIDIwNDggdGlsZSIsDQogICJtZXRyaWNzIjogew0KICAgInRlYWNoZXIiOiB7DQogICAgImdhbWVzIjogMjAwLA0KICAgICJzdGF0ZXMiOiAxODg4MTgsDQogICAgInJlYWNoZWRfMjA0OCI6IDE1NSwNCiAgICAic3VjY2Vzc19yYXRlIjogMC43NzUsDQogICAgIm1lYW5fbW92ZXNfdG9fMjA0OCI6IDk3NC40Nzc0MTkzNTQ4Mzg3LA0KICAgICJtZWFuX21heF90aWxlIjogMTc5OS42OA0KICAgfSwNCiAgICJwb2xpY3kiOiB7DQogICAgInZhbF9hZ3JlZW1lbnRfd2l0aF90ZWFjaGVyIjogMC41MTYyOTkwMjI4NTMwNTcyLA0KICAgICJ0cmFpbl9hY2N1cmFjeSI6IDAuNDYyNjk5MDE2OTE0MzY4OTMNCiAgIH0sDQogICAidmFsdWUiOiB7DQogICAgInZhbF9tYWVfbW92ZXMiOiA3NS4yNjY4NjM4ODYwMjg4OSwNCiAgICAidmFsX3Jtc2VfbW92ZXMiOiAxMDcuODQ0NTA0MTU4NDMzMzgsDQogICAgInVuaXRzIjogIm1vdmVzIHRvIDIwNDgiDQogICB9LA0KICAgInN0dWRlbnQiOiB7DQogICAgInBvbGljeV9vbmx5Ijogew0KICAgICAibW9kZSI6ICJwb2xpY3kiLA0KICAgICAiZGVwdGgiOiAyLA0KICAgICAiZ2FtZXMiOiAyMCwNCiAgICAgInN1Y2Nlc3NfcmF0ZSI6IDAuMCwNCiAgICAgIm1lYW5fbW92ZXNfdG9fMjA0OCI6IG51bGwsDQogICAgICJtZWRpYW5fbW92ZXNfdG9fMjA0OCI6IG51bGwsDQogICAgICJtZWFuX21heF90aWxlIjogMTc3LjYsDQogICAgICJtYXhfdGlsZV9oaXN0b2dyYW0iOiB7DQogICAgICAiMzIiOiAxLA0KICAgICAgIjY0IjogNSwNCiAgICAgICIxMjgiOiA3LA0KICAgICAgIjI1NiI6IDUsDQogICAgICAiNTEyIjogMg0KICAgICB9DQogICAgfSwNCiAgICAic2VhcmNoX2RlcHRoMSI6IHsNCiAgICAgIm1vZGUiOiAic2VhcmNoIiwNCiAgICAgImRlcHRoIjogMSwNCiAgICAgImdhbWVzIjogMjAsDQogICAgICJzdWNjZXNzX3JhdGUiOiAwLjAsDQogICAgICJtZWFuX21vdmVzX3RvXzIwNDgiOiBudWxsLA0KICAgICAibWVkaWFuX21vdmVzX3RvXzIwNDgiOiBudWxsLA0KICAgICAibWVhbl9tYXhfdGlsZSI6IDg2LjQsDQogICAgICJtYXhfdGlsZV9oaXN0b2dyYW0iOiB7DQogICAgICAiMzIiOiAyLA0KICAgICAgIjY0IjogMTIsDQogICAgICAiMTI4IjogNSwNCiAgICAgICIyNTYiOiAxDQogICAgIH0NCiAgICB9LA0KICAgICJzZWFyY2hfZGVwdGgyIjogew0KICAgICAibW9kZSI6ICJzZWFyY2giLA0KICAgICAiZGVwdGgiOiAyLA0KICAgICAiZ2FtZXMiOiAyMCwNCiAgICAgInN1Y2Nlc3NfcmF0ZSI6IDAuMCwNCiAgICAgIm1lYW5fbW92ZXNfdG9fMjA0OCI6IG51bGwsDQogICAgICJtZWRpYW5fbW92ZXNfdG9fMjA0OCI6IG51bGwsDQogICAgICJtZWFuX21heF90aWxlIjogMTY5LjYsDQogICAgICJtYXhfdGlsZV9oaXN0b2dyYW0iOiB7DQogICAgICAiNjQiOiAzLA0KICAgICAgIjEyOCI6IDExLA0KICAgICAgIjI1NiI6IDUsDQogICAgICAiNTEyIjogMQ0KICAgICB9DQogICAgfQ0KICAgfSwNCiAgICJlbGFwc2VkX3NlYyI6IDEwODQuMg0KICB9DQogfSwNCiAidmFsdWVfbW92ZXMiOiB7DQogICJjb2VmIjogWw0KICAgMC4wMTAwOTQ2NDY3MTU4NDUxOTgsDQogICAwLjAyMjUzOTgyMzEzMDEwNzg4LA0KICAgMC4wMDY5MjE5MzMxMDU3NzUyNjgsDQogICAwLjAwNjQwNDM2MTA4MTM4OTMzNywNCiAgIC0wLjAxNzg0NTYzOTQ4MzIwMTcyLA0KICAgLTAuMDEzNTMzMjc4OTUwMTM4NDQzLA0KICAgLTAuMDE5NTU3ODgxODUwNjA0ODEsDQogICAwLjAwNTc3NTYzNzc0NDQzMTEzOSwNCiAgIDAuMDA1NDI1MjU1NjA3MzEzMDE0LA0KICAgLTAuMDAwODQwMTgwODM5NjkwOTExLA0KICAgMC4wMTE5MjY4MTkwODE5NTI1MzcsDQogICAtMC4wMDk1Njc2MTU3OTkzMjQzMjksDQogICAwLjAwODYxNDY0OTAxOTg0MzIyNiwNCiAgIC0wLjAwMDgwMzc2NTQ4ODU5MTQwMTYsDQogICAwLjAxMTg3Njg1MzQ0NDM5ODQ0NywNCiAgIC0wLjAxNDYwMjkwMzUyMTY3NDM5OSwNCiAgIDAuMDAxMzgyODU1ODg4MzQzMTgzNCwNCiAgIC0wLjAwMDc4MjAyMTUyOTQ4NTcwNzMsDQogICAwLjAwMzgzNTk4ODc4OTQyMDgwOTMsDQogICAwLjAwMjQyMjM2MTE1MTc3MzcxMTMsDQogICAtMC4wMDYyNjg4MDM5ODIyMjE0NjQsDQogICAwLjAwMDIyNzAyNzE1NDk1MjkzMjIsDQogICAtMC4wMDYxNDM4ODcyNjc2NDM5MDI1LA0KICAgMC4wMDEwOTU2OTAyODQ4Njc1NTMsDQogICAtMC4wMDE5NzA5OTQ4MTQ2NTcxOTEzLA0KICAgMC4wMDA0MDQyNzY0NzI3NzA3NjgxLA0KICAgMC4wMDEzMDA0NzEzODQzODEwMjM0LA0KICAgLTAuMDA0OTk2MTg1NzA1MTkxMDI0LA0KICAgLTAuMDAwNjgwMjk0NTMyOTM1MDYzNCwNCiAgIC0wLjAwNzE3OTYxMDk0NjU0NTY1NywNCiAgIDAuMDA1NTQ1NDk4NjI3ODYxMDcyLA0KICAgLTAuMDA1MjAwODk2NjI0NzAxMzkyLA0KICAgMC4wMzM5NzY4MzA1MDg0OTgzNCwNCiAgIDAuMDA4NDkzMTMwMDc0MTU4NDMzLA0KICAgMC4wMDM3MjA3MjMwMTQxMjA5NDQ0LA0KICAgMC4wMDcyMzk2MzIzMTg4MzgxMDgsDQogICAwLjAxMTI0NTgzNDczMDE4NzE3MywNCiAgIDAuMDEwNzAyNzM1MzQwMzczNTEsDQogICAtMC4wMDA0MjYyMTA0NDQwODY0MDE1LA0KICAgLTAuMDAwNTc3MzkxOTAyMTM5MTcwNywNCiAgIDAuMDEzOTMxOTgwMzk2MDUzNjgzLA0KICAgLTAuMDAxMTU5NTAxNjgyNjAxOTI4NiwNCiAgIC0wLjAwNTIzMjM1MjE0ODk2MTE0OSwNCiAgIDMuMjM1NTQ3NTk1ODA1OTQxNGUtMDUsDQogICAwLjAxMTcyMTExNTIyMTg2NjY5MiwNCiAgIDAuMDA0Mzc0MTY1NDUwODEzMTA4LA0KICAgMC4wMDU2MTAzMzA1ODIxNjU5NTQsDQogICAwLjAwNjU5Mzg4MjQyMDI0MjYyOCwNCiAgIDAuMDE4MzQyMzM3MTExMzU1ODcsDQogICAtMC4wMTgyNzI5ODQyNTM5MjUzMSwNCiAgIDAuMDA0NzQxMzc5Nzg3NTU0ODA3LA0KICAgMC4wMDQwNDY1NTcxMjk1MDIwOTMsDQogICAwLjAwMDY0MDgxNTgyNjcxMzQ3NzUsDQogICAwLjAwNDEyNTMzNjI5MTEwODM1NjUsDQogICAwLjAwMjM5NDg5MzU0NTcyMDEyLA0KICAgLTAuMDAzMjM5OTIyNzY0NzY0OTAxMywNCiAgIC0wLjAyMDI0OTY1MTcyNDIzNTczLA0KICAgLTAuMDAyODQwNTEyNjEzMzI3MTg0NSwNCiAgIC0wLjAwODU0OTYzMzg2ODUxMjkzMSwNCiAgIC0wLjAxNTMxNTc4MzMwMTM5NDI5NCwNCiAgIC0wLjAwODAzMTg5NTgxMjIyNjkyMiwNCiAgIDAuMDIwNjI0ODc5MDkzMDk3MDgsDQogICAwLjAyNDk1OTc3MzA5NDU5Nzg4NiwNCiAgIDAuMDEyMjYzMzY3ODc4NzI1NDA5LA0KICAgMC4wMTUxOTk1MjM0NjYxMjU4NiwNCiAgIC0wLjA0Mzg3MDkzOTc5MTA4NTY5NSwNCiAgIC0wLjAxMDQwNTkxMjY0OTMxNjgzOCwNCiAgIDAuMDA1NDU3ODI5NTU4NzcwMzA5NSwNCiAgIDAuMDA1NDU3ODI5NTU4NzcwMjkyLA0KICAgMC4wMDU0NTc4Mjk1NTg3NzAyNzQsDQogICAwLjAwNTQ1NzgyOTU1ODc3MDMwOSwNCiAgIDAuMDEzNjgyMTMwODc5MjgzOTIsDQogICAtMC4zOTY3NDU0NjY5NTE2MDQ1LA0KICAgLTAuMTIwMTIwMjY2OTU1OTU5NjYsDQogICAtMC4wMjYwMDkzMTM0NDU0NTM3MTgsDQogICAtMC4wMDg1Mjk0NjgxNTYxNDA3MSwNCiAgIC0wLjAyNzU4MTc3MzEwMzgwNjgxLA0KICAgLTAuMDc2ODk4NTM0ODg0NjE0NywNCiAgIDAuMDM0NTgxNjU3Nzc5OTcyMTgsDQogICAtMC4wMDQwNDgwOTcwNTgwMzIxNzUsDQogICAtMC4wODYwOTM2MjM4MTM3MzQ0MSwNCiAgIC0wLjAxNTEyMTEyNDM3OTg2MTE1NiwNCiAgIC0wLjA0Nzc0OTY0NTkxODUxODc0LA0KICAgMC4wMTE4OTYwMTM5NTM4Mzk1MzcsDQogICAtMC4wNDIxNzY4NzUwMzQ1OTI4NywNCiAgIC0wLjAzMzM4NTYzNTEyNjYwMDk5LA0KICAgLTAuMDIyODAwNDUwNzU4NTUzMTkyLA0KICAgMC4wMDk3MDAyNDk3MzAzOTExMDgsDQogICAtMC4xMzk4NTQ2NjExNzgwNTI4NCwNCiAgIC0wLjEwMTMyNzQzMzExODIyNzczLA0KICAgLTAuMDA2NDE3MjA3ODA2NTAzNjA0LA0KICAgMC4wMDUwMDQ0MzYxMzM4NDkyMzksDQogICAtMC4yNDMxMDg5NjExNzY0NjE3MiwNCiAgIDAuMDAwMzczNzA1NzE2NTA3MTAxNiwNCiAgIC0wLjAxODY1MDU3OTg1NjkwMTI5NywNCiAgIC0wLjAwMTA0OTAwOTg3OTI5Njc5MjEsDQogICAwLjAxMzc4NjI4ODE4MTU4MTU1OCwNCiAgIC0wLjAwOTMyMzQ0ODAzNzc1MDA4NiwNCiAgIDAuMDI4ODUyNDExMzEwOTc5NjQ2LA0KICAgLTAuMDExODM3OTMyNTEzMzU1NTY5LA0KICAgMC4wMDc5OTg5MDcxMjEyOTI4NjgsDQogICAwLjAxNzQ0MzEzOTIxMzE3ODk1LA0KICAgMC4wMDY0NTExNDc4MTYyNDQ1OTYsDQogICAtMC4wMDMyMDg3OTQzMjQ0NDc4NzI3DQogIF0sDQogICJpbnRlcmNlcHQiOiAtMC4wMDA1MzE1MTEwMTgxMjc0NDQsDQogICJtZWFuIjogNDkwLjM3OTM3NTkwNjk1ODA1LA0KICAic3RkIjogMjUyLjAxNDk5MTUxNjI0NTINCiB9DQp9";
-const MODEL = (() => {
-  if (!MODEL_B64 || MODEL_B64.startsWith("__")) return null;
+/* Expectimax with a hand-written heuristic - the engine that plays well with no training at all.
+ * Rows are packed 16-bit codes; the heuristic of a row is one table lookup. Values are
+ * "higher is better" scores, only their ordering across the four moves matters.
+ */
+(function (root) {
+  'use strict';
+  const A = (root.AI2048 = root.AI2048 || {});
+  const { NEXT } = A;
+
+  // Row heuristic (the widely used monotonicity / merges / empties blend).
+  const H = new Float64Array(65536);
+  (function build() {
+    const LOST = 200000, MONO_W = 47, SUM_W = 11, MERGE_W = 700, EMPTY_W = 270;
+    for (let code = 0; code < 65536; code++) {
+      const line = [code & 15, (code >> 4) & 15, (code >> 8) & 15, (code >> 12) & 15];
+      let sum = 0, empty = 0, merges = 0, prev = 0, counter = 0;
+      for (let i = 0; i < 4; i++) {
+        const rank = line[i];
+        sum += Math.pow(rank, 3.5);
+        if (rank === 0) empty++;
+        else {
+          if (prev === rank) counter++;
+          else if (counter > 0) { merges += 1 + counter; counter = 0; }
+          prev = rank;
+        }
+      }
+      if (counter > 0) merges += 1 + counter;
+      let monoL = 0, monoR = 0;
+      for (let i = 1; i < 4; i++) {
+        const a = Math.pow(line[i - 1], 4), b = Math.pow(line[i], 4);
+        if (line[i - 1] > line[i]) monoL += a - b; else monoR += b - a;
+      }
+      H[code] = LOST + EMPTY_W * empty + MERGE_W * merges - MONO_W * Math.min(monoL, monoR) - SUM_W * sum;
+    }
+  })();
+
+  const tmpA = new Int32Array(4), tmpB = new Int32Array(4);
+  function transpose(r, o) {
+    for (let c = 0; c < 4; c++) {
+      const s = 4 * c;
+      o[c] = ((r[0] >> s) & 15) | (((r[1] >> s) & 15) << 4) | (((r[2] >> s) & 15) << 8) | (((r[3] >> s) & 15) << 12);
+    }
+  }
+  function exec(r, d, out) {
+    if (d < 2) {
+      const T = NEXT[d];
+      out[0] = T[r[0]]; out[1] = T[r[1]]; out[2] = T[r[2]]; out[3] = T[r[3]];
+    } else {
+      const T = NEXT[d - 2];
+      transpose(r, tmpA);
+      tmpB[0] = T[tmpA[0]]; tmpB[1] = T[tmpA[1]]; tmpB[2] = T[tmpA[2]]; tmpB[3] = T[tmpA[3]];
+      transpose(tmpB, out);
+    }
+  }
+  function heur(r) {
+    transpose(r, tmpA);
+    return H[r[0]] + H[r[1]] + H[r[2]] + H[r[3]] + H[tmpA[0]] + H[tmpA[1]] + H[tmpA[2]] + H[tmpA[3]];
+  }
+
+  // direct-mapped transposition table
+  const CBITS = 20, CMASK = (1 << CBITS) - 1;
+  const ckA = new Int32Array(1 << CBITS), ckB = new Int32Array(1 << CBITS);
+  const cDepth = new Int8Array(1 << CBITS).fill(-1), cVal = new Float64Array(1 << CBITS);
+  const POOL = Array.from({ length: 24 }, () => new Int32Array(4));
+  let nodes = 0;
+
+  function maxNode(r, depth, ply) {
+    let best = 0;
+    const out = POOL[ply];
+    for (let d = 0; d < 4; d++) {
+      exec(r, d, out);
+      if (out[0] === r[0] && out[1] === r[1] && out[2] === r[2] && out[3] === r[3]) continue;
+      const v = chance(out, depth, ply + 1);
+      if (v > best) best = v;
+    }
+    return best;
+  }
+
+  function chance(r, depth, ply) {
+    if (depth <= 0) return heur(r);
+    nodes++;
+    const ka = r[0] | (r[1] << 16), kb = r[2] | (r[3] << 16);
+    const h = (Math.imul(ka, 0x9e3779b1) ^ Math.imul(kb, 0x85ebca6b)) >>> 12 & CMASK;
+    if (cDepth[h] === depth && ckA[h] === ka && ckB[h] === kb) return cVal[h];
+    let sum = 0, n = 0;
+    for (let row = 0; row < 4; row++) {
+      const code = r[row];
+      for (let col = 0; col < 4; col++) {
+        if ((code >> (4 * col)) & 15) continue;
+        n++;
+        r[row] = code | (1 << (4 * col));
+        sum += 0.9 * maxNode(r, depth - 1, ply);
+        r[row] = code | (2 << (4 * col));
+        sum += 0.1 * maxNode(r, depth - 1, ply);
+        r[row] = code;
+      }
+    }
+    const v = n ? sum / n : 0;
+    cDepth[h] = depth; ckA[h] = ka; ckB[h] = kb; cVal[h] = v;
+    return v;
+  }
+
+  /** Depth = how many spawn+move rounds to look past the first move. 0 = greedy on the heuristic. */
+  function choose(board, depth) {
+    const rows = new Int32Array([0, 1, 2, 3].map((r) => board[r * 4] | (board[r * 4 + 1] << 4) | (board[r * 4 + 2] << 8) | (board[r * 4 + 3] << 12)));
+    const values = [-Infinity, -Infinity, -Infinity, -Infinity], out = new Int32Array(4);
+    nodes = 0;
+    let move = -1, best = -Infinity;
+    for (let d = 0; d < 4; d++) {
+      exec(rows, d, out);
+      if (out[0] === rows[0] && out[1] === rows[1] && out[2] === rows[2] && out[3] === rows[3]) continue;
+      const after = Int32Array.from(out);
+      const v = chance(after, depth, 1);
+      values[d] = v;
+      if (v > best) { best = v; move = d; }
+    }
+    return { move, values, nodes };
+  }
+
+  /** Depth that keeps a move fast early on and thorough when the board is tight. */
+  function autoDepth(board) {
+    let empty = 0;
+    for (let i = 0; i < 16; i++) if (!board[i]) empty++;
+    return empty >= 7 ? 2 : empty >= 4 ? 3 : 4;
+  }
+
+  A.search = { choose, autoDepth };
+})(typeof globalThis !== 'undefined' ? globalThis : window);
+
+</script>
+<script>
+/* Inference for the afterstate value network (ai2048/model.py) in plain JavaScript.
+ * Activations are stored channel-last ([cell][channel]) so every inner loop is contiguous.
+ */
+(function (root) {
+  'use strict';
+  const A = (root.AI2048 = root.AI2048 || {});
+
+  function decode(t) {
+    const bin = atob(t.data), u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return new Float32Array(u8.buffer);
+  }
+
+  // conv weight [out][in][ky][kx] -> [out][ky][kx][in]
+  function reorderConv(w, O, I) {
+    const r = new Float32Array(w.length);
+    for (let o = 0; o < O; o++) for (let i = 0; i < I; i++) for (let k = 0; k < 9; k++) r[(o * 9 + k) * I + i] = w[(o * I + i) * 9 + k];
+    return r;
+  }
+
+  const NB = []; // NB[cell] = list of [kernelIndex, neighbourCell]
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+    const l = [];
+    for (let ky = 0; ky < 3; ky++) for (let kx = 0; kx < 3; kx++) {
+      const yy = y + ky - 1, xx = x + kx - 1;
+      if (yy >= 0 && yy < 4 && xx >= 0 && xx < 4) l.push([ky * 3 + kx, yy * 4 + xx]);
+    }
+    NB.push(l);
+  }
+
+  class Net {
+    constructor(doc) {
+      if (doc.format !== '2048-afterstate-net') throw new Error('not a 2048 afterstate net file');
+      const { width: W, blocks: nb, hidden: H } = doc.arch;
+      this.W = W; this.H = H; this.rewardScale = doc.reward_scale; this.gamma = doc.gamma === undefined ? 1 : doc.gamma; this.meta = doc.meta || {};
+      const t = {};
+      for (const k in doc.tensors) t[k] = decode(doc.tensors[k]);
+      this.stem = { w: reorderConv(t['stem.weight'], W, 16), b: t['stem.bias'] };
+      this.blocks = [];
+      for (let i = 0; i < nb; i++) {
+        this.blocks.push({
+          w1: reorderConv(t[`blocks.${i}.c1.weight`], W, W), b1: t[`blocks.${i}.c1.bias`],
+          w2: reorderConv(t[`blocks.${i}.c2.weight`], W, W), b2: t[`blocks.${i}.c2.bias`],
+        });
+      }
+      // torch flattens [channel][cell]; we hold [cell][channel]
+      const f1 = t['fc1.weight'], r1 = new Float32Array(f1.length);
+      for (let h = 0; h < H; h++) for (let c = 0; c < W; c++) for (let cell = 0; cell < 16; cell++) r1[h * W * 16 + cell * W + c] = f1[h * W * 16 + c * 16 + cell];
+      this.fc1 = { w: r1, b: t['fc1.bias'] };
+      this.fc2 = { w: t['fc2.weight'], b: t['fc2.bias'][0] };
+      this.x = new Float32Array(16 * W); this.y = new Float32Array(16 * W); this.z = new Float32Array(16 * W);
+    }
+
+    /** out = conv3x3(relu?(inp)) + bias  (+ residual added by the caller) */
+    _conv(inp, w, b, out, reluIn) {
+      const W = this.W;
+      for (let cell = 0; cell < 16; cell++) {
+        const nb = NB[cell], base = cell * W;
+        for (let o = 0; o < W; o++) {
+          let s = b[o];
+          for (let n = 0; n < nb.length; n++) {
+            const wo = (o * 9 + nb[n][0]) * W, io = nb[n][1] * W;
+            if (reluIn) for (let i = 0; i < W; i++) { const v = inp[io + i]; if (v > 0) s += w[wo + i] * v; }
+            else for (let i = 0; i < W; i++) s += w[wo + i] * inp[io + i];
+          }
+          out[base + o] = s;
+        }
+      }
+    }
+
+    /** V(afterstate) for one board (Uint8Array(16) of exponents). */
+    value(board) {
+      const W = this.W, x = this.x, y = this.y, z = this.z;
+      // stem on a one-hot input: just pick the weight column of each neighbour's exponent
+      for (let cell = 0; cell < 16; cell++) {
+        const nb = NB[cell];
+        for (let o = 0; o < W; o++) {
+          let s = this.stem.b[o];
+          for (let n = 0; n < nb.length; n++) s += this.stem.w[(o * 9 + nb[n][0]) * 16 + board[nb[n][1]]];
+          x[cell * W + o] = s;
+        }
+      }
+      for (const blk of this.blocks) {
+        this._conv(x, blk.w1, blk.b1, y, true);
+        this._conv(y, blk.w2, blk.b2, z, true);
+        for (let i = 0; i < 16 * W; i++) x[i] += z[i];
+      }
+      const H = this.H, n = 16 * W;
+      let out = this.fc2.b;
+      for (let h = 0; h < H; h++) {
+        let s = this.fc1.b[h];
+        const wo = h * n;
+        for (let i = 0; i < n; i++) { const v = x[i]; if (v > 0) s += this.fc1.w[wo + i] * v; }
+        if (s > 0) out += this.fc2.w[h] * s;
+      }
+      return out;
+    }
+
+    /** Greedy move: argmax reward/scale + V(afterstate). Returns {move, values}. */
+    choose(board) {
+      const { after, reward, legal } = A.afterstates(board);
+      const values = [-Infinity, -Infinity, -Infinity, -Infinity];
+      let move = -1, best = -Infinity;
+      for (let d = 0; d < 4; d++) {
+        if (!legal[d]) continue;
+        const q = reward[d] / this.rewardScale + this.gamma * this.value(after[d]);
+        values[d] = q;
+        if (q > best) { best = q; move = d; }
+      }
+      return { move, values };
+    }
+  }
+
+  A.NN = { Net };
+})(typeof globalThis !== 'undefined' ? globalThis : window);
+
+</script>
+<script>
+/* UI: play yourself, ask for a hint, or let an engine play. */
+(function () {
+  'use strict';
+  const A = window.AI2048;
+  const $ = (id) => document.getElementById(id);
+  const ARROWS = ['←', '→', '↑', '↓'];
+  const COLORS = ['#cdc1b4', '#eee4da', '#ede0c8', '#f2b179', '#f59563', '#f67c5f', '#f65e3b', '#edcf72', '#edcc61', '#edc850', '#edc53f', '#edc22e', '#3c3a32', '#3c3a32', '#2b2a24', '#1d1c17'];
+  const boardEl = $('board');
+  let grid = new Array(16).fill(null), els = new Map();
+  let score = 0, moves = 0, best = +localStorage.getItem('2048best') || 0, history = [];
+  let over = false, wonShown = false, auto = false, timer = null, net = null, locked = false;
+
+  // ---------------------------------------------------------------- layout
+  const GAP = 2.4;
+  const size = (100 - 5 * GAP) / 4;
+  function place(el, cell) {
+    el.style.left = GAP + (cell % 4) * (size + GAP) + '%';
+    el.style.top = GAP + Math.floor(cell / 4) * (size + GAP) + '%';
+  }
+  for (let i = 0; i < 16; i++) { const c = document.createElement('div'); c.className = 'cell'; place(c, i); boardEl.appendChild(c); }
+
+  function makeEl(tile, cell, cls) {
+    const el = document.createElement('div');
+    el.className = 'tile ' + (cls || '');
+    const v = 2 ** tile.e;
+    el.textContent = v;
+    el.style.background = COLORS[Math.min(tile.e, 15)];
+    el.style.color = tile.e <= 2 ? '#776e65' : '#f9f6f2';
+    el.style.fontSize = (v < 100 ? 0.075 : v < 1000 ? 0.062 : v < 10000 ? 0.05 : 0.04) * boardEl.clientWidth + 'px';
+    place(el, cell);
+    boardEl.appendChild(el);
+    els.set(tile.id, el);
+    return el;
+  }
+  const boardOf = () => Uint8Array.from(grid, (t) => (t ? t.e : 0));
+  function rebuild(exps) {
+    for (const el of els.values()) el.remove();
+    els.clear();
+    grid = Array.from(exps, (e) => (e ? A.makeTile(e) : null));
+    grid.forEach((t, i) => t && makeEl(t, i));
+  }
+
+  // ---------------------------------------------------------------- game
+  function setScore() {
+    $('score').textContent = score; $('best').textContent = best;
+    $('s-moves').textContent = moves;
+    $('s-tile').textContent = 2 ** A.maxExp(boardOf());
+  }
+  function save() {
+    localStorage.setItem('2048best', best);
+    localStorage.setItem('2048game', JSON.stringify({ b: Array.from(boardOf()), score, moves, over }));
+  }
+  function newGame(exps) {
+    stopAuto();
+    over = false; wonShown = false; history = []; score = 0; moves = 0;
+    $('overlay').classList.remove('show');
+    rebuild(exps || A.newBoard());
+    showValues(null); setScore(); save(); updateButtons();
+  }
+  function doMove(d) {
+    if (over) return false;
+    const s = A.slideTiles(grid, d);
+    if (!s.moved) return false;
+    history.push({ b: Array.from(boardOf()), score, moves });
+    if (history.length > 500) history.shift();
+    const dest = new Map();
+    s.grid.forEach((t, i) => t && dest.set(t.id, i));
+    for (const [a, b, m] of s.merges) {
+      const cell = s.grid.indexOf(m);
+      for (const t of [a, b]) { place(els.get(t.id), cell); const el = els.get(t.id); setTimeout(() => { el.remove(); }, 110); els.delete(t.id); }
+    }
+    for (const t of s.grid) if (t && els.has(t.id)) place(els.get(t.id), s.grid.indexOf(t));
+    grid = s.grid;
+    for (const [, , m] of s.merges) makeEl(m, grid.indexOf(m), 'merged');
+    const sp = A.spawn(boardOf());
+    if (sp.cell >= 0) { const t = A.makeTile(sp.exp); grid[sp.cell] = t; makeEl(t, sp.cell, 'new'); }
+    score += s.reward; moves++;
+    if (score > best) best = score;
+    if (!wonShown && A.maxExp(boardOf()) >= 11) { wonShown = true; flash('2048!'); }
+    if (A.isDead(boardOf())) endGame();
+    setScore(); save(); updateButtons();
+    return true;
+  }
+  function flash(text) {
+    const o = $('overlay'); $('overlay-text').textContent = text; $('again').style.display = 'none';
+    o.classList.add('show'); setTimeout(() => { if (!over) o.classList.remove('show'); }, 1100);
+  }
+  function endGame() {
+    over = true; stopAuto();
+    $('overlay-text').textContent = 'Game over · ' + score; $('again').style.display = '';
+    $('overlay').classList.add('show');
+  }
+  function undo() {
+    const h = history.pop(); if (!h) return;
+    stopAuto(); over = false; $('overlay').classList.remove('show');
+    score = h.score; moves = h.moves; rebuild(h.b); showValues(null); setScore(); save(); updateButtons();
+  }
+
+  // ---------------------------------------------------------------- engines
+  const engine = () => $('engine').value;
+  function depthFor(b) { const v = $('depth').value; return v === 'auto' ? A.search.autoDepth(b) : +v; }
+  function think() {
+    const b = boardOf(), t0 = performance.now();
+    let r, detail;
+    if (engine() === 'nn' && net) { r = net.choose(b); detail = 'net'; }
+    else { const d = depthFor(b); r = A.search.choose(b, d); detail = `depth ${d} · ${r.nodes.toLocaleString()} nodes`; }
+    $('s-think').textContent = (performance.now() - t0).toFixed(0) + ' ms';
+    $('s-detail').textContent = detail;
+    return r;
+  }
+  function showValues(r) {
+    const chips = document.querySelectorAll('.mv');
+    const vals = r ? r.values : [-Infinity, -Infinity, -Infinity, -Infinity];
+    const live = vals.filter(Number.isFinite), lo = Math.min(...live), hi = Math.max(...live);
+    chips.forEach((c, d) => {
+      const ok = Number.isFinite(vals[d]);
+      c.classList.toggle('illegal', r && !ok);
+      c.classList.toggle('best', !!r && d === r.move);
+      c.querySelector('.fill').style.height = r && ok ? (hi > lo ? 12 + 88 * (vals[d] - lo) / (hi - lo) : 60) + '%' : '0';
+      c.querySelector('.n').textContent = r && ok ? (engine() === 'nn' ? vals[d].toFixed(2) : (vals[d] / 1000).toFixed(0) + 'k') : '–';
+    });
+  }
+  function hint() {
+    if (over) return;
+    const r = think(); showValues(r);
+    const el = $('hint'); el.textContent = ARROWS[r.move]; el.style.display = 'flex';
+    setTimeout(() => (el.style.display = 'none'), 700);
+  }
+  function aiStep() {
+    const r = think(); showValues(r);
+    if (r.move < 0 || !doMove(r.move)) { stopAuto(); return; }
+    const delay = +$('speed').value;
+    boardEl.parentElement.classList.toggle('fast', delay <= 10);
+    timer = setTimeout(aiStep, delay);
+  }
+  function startAuto() {
+    if (over) return;
+    auto = true; $('auto').classList.add('on'); $('auto').textContent = '⏸ Pause'; aiStep();
+  }
+  function stopAuto() {
+    auto = false; clearTimeout(timer); $('auto').classList.remove('on'); $('auto').textContent = '▶ Auto-play';
+  }
+  function updateButtons() { $('undo').disabled = !history.length; $('hint-btn').disabled = over; $('auto').disabled = over; }
+
+  // ---------------------------------------------------------------- model loading
+  function loadModel(doc, name) {
+    try { net = new A.NN.Net(doc); } catch (e) { alert('Could not load model: ' + e.message); return; }
+    const m = net.meta.eval_greedy;
+    $('model-info').textContent = `${name} · ${(net.W)} ch · ${net.blocks.length} blocks` +
+      (m ? ` · greedy mean score ${Math.round(m.mean_score).toLocaleString()}, 2048 in ${(100 * (m.reach['2048'] || 0)).toFixed(0)}% of ${m.games} games` : '');
+    $('engine').querySelector('option[value=nn]').disabled = false;
+    $('engine').value = 'nn'; syncEngine();
+  }
+  function syncEngine() { $('depth-row').style.display = engine() === 'nn' ? 'none' : ''; showValues(null); }
+
+  // ---------------------------------------------------------------- input
+  const KEYS = { ArrowLeft: 0, ArrowRight: 1, ArrowUp: 2, ArrowDown: 3, a: 0, d: 1, w: 2, s: 3 };
+  window.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'SELECT' || e.metaKey || e.ctrlKey) return;
+    if (e.key in KEYS) { e.preventDefault(); stopAuto(); doMove(KEYS[e.key]); }
+    else if (e.key === 'h') hint();
+    else if (e.key === 'u') undo();
+    else if (e.key === 'n') newGame();
+    else if (e.key === ' ') { e.preventDefault(); auto ? stopAuto() : startAuto(); }
+  });
+  let t0 = null;
+  boardEl.addEventListener('touchstart', (e) => { t0 = e.touches[0]; }, { passive: true });
+  boardEl.addEventListener('touchend', (e) => {
+    if (!t0) return;
+    const dx = e.changedTouches[0].clientX - t0.clientX, dy = e.changedTouches[0].clientY - t0.clientY;
+    t0 = null;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
+    stopAuto(); doMove(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 0) : dy > 0 ? 3 : 2);
+  });
+  boardEl.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+  $('new').onclick = () => newGame(); $('again').onclick = () => newGame();
+  $('undo').onclick = undo; $('hint-btn').onclick = hint;
+  $('auto').onclick = () => (auto ? stopAuto() : startAuto());
+  $('engine').onchange = syncEngine;
+  $('file').onchange = (e) => { const f = e.target.files[0]; if (f) f.text().then((t) => loadModel(JSON.parse(t), f.name)); };
+  document.body.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('drop'); });
+  document.body.addEventListener('dragleave', () => document.body.classList.remove('drop'));
+  document.body.addEventListener('drop', (e) => {
+    e.preventDefault(); document.body.classList.remove('drop');
+    const f = e.dataTransfer.files[0]; if (f) f.text().then((t) => loadModel(JSON.parse(t), f.name));
+  });
+
+  // ---------------------------------------------------------------- start
+  if (window.AI2048_MODEL) { loadModel(window.AI2048_MODEL, 'bundled model'); $('engine').value = 'search'; syncEngine(); }
   try {
-    const bin = atob(MODEL_B64);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return JSON.parse(new TextDecoder().decode(bytes));
-  } catch (e) { return null; }
+    const saved = JSON.parse(localStorage.getItem('2048game'));
+    if (saved && !saved.over) { rebuild(saved.b); score = saved.score; moves = saved.moves; setScore(); }
+    else newGame();
+  } catch (e) { newGame(); }
+  updateButtons(); showValues(null);
+  window.addEventListener('resize', () => { for (const [id, el] of els) el.style.fontSize = ''; rebuild(boardOf()); });
 })();
 
-const boardEl = document.getElementById("board");
-const logEl = document.getElementById("log");
-let board, score, moves, to2048, running;
-
-function log(msg) {
-  logEl.textContent = msg + "\n" + logEl.textContent;
-}
-function render() {
-  boardEl.innerHTML = "";
-  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
-    const d = document.createElement("div");
-    d.className = "cell";
-    const v = board[i][j];
-    if (v) {
-      d.classList.add(v <= 2 ? "v2" : v <= 4 ? "v4" : v <= 8 ? "v8" : v <= 16 ? "v16"
-                  : v <= 32 ? "v32" : v <= 64 ? "v64" : v <= 128 ? "v128" : v <= 256 ? "v256"
-                  : v <= 512 ? "v512" : v <= 1024 ? "v1024" : v <= 2048 ? "v2048"
-                  : v <= 4096 ? "v4096" : "vhuge");
-      d.textContent = v;
-    }
-    boardEl.appendChild(d);
-  }
-  document.getElementById("s-moves").textContent = moves;
-  document.getElementById("s-score").textContent = score;
-  document.getElementById("s-max").textContent = Math.max(...board.flat());
-  document.getElementById("s-to2048").textContent = to2048 === null ? "-" : to2048;
-}
-function resetGame(seed) {
-  const rng = Engine.mulberry32(seed);
-  board = [[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]];
-  board = Engine.spawn(board, rng); board = Engine.spawn(board, rng);
-  score = 0; moves = 0; to2048 = null;
-  render();
-}
-function stepOnce() {
-  const mode = document.getElementById("mode").value;
-  const depth = parseInt(document.getElementById("depth").value, 10);
-  const seed = parseInt(document.getElementById("seed").value, 10) || 1;
-  const d = Engine.chooseMove(MODEL, board, mode, depth, Engine.mulberry32(seed * 7919 + moves));
-  if (d < 0) return false;
-  const before = Math.max(...board.flat());
-  const moved = Engine.moveBoard(board, d);
-  if (Engine.sameBoard(moved, board)) return false;
-  board = moved; moves++;
-  for (const row of board) for (const v of row) if (v > before) score += v;
-  board = Engine.spawn(board, Engine.mulberry32(seed * 104729 + moves));
-  if (Math.max(...board.flat()) >= 2048 && to2048 === null) {
-    to2048 = moves; log(`2048 reached in ${moves} moves`);
-  }
-  const est = Engine.valueMoves(MODEL, Engine.features(board));
-  if (est !== null) {
-    document.getElementById("s-expected").textContent = est.toFixed(0);
-  }
-  render();
-  return true;
-}
-function playLoop() {
-  if (!stepOnce() || Math.max(...board.flat()) >= 2048 || Engine.isDead(board)) {
-    running = false; document.getElementById("play").textContent = "Play"; log("stopped"); return;
-  }
-  setTimeout(playLoop, 90);
-}
-async function benchmark(n) {
-  const mode = document.getElementById("mode").value;
-  const depth = parseInt(document.getElementById("depth").value, 10);
-  const seed = parseInt(document.getElementById("seed").value, 10) || 1;
-  let wins = 0, totalMoves = 0, best = 0;
-  for (let g = 0; g < n; g++) {
-    const rng = Engine.mulberry32(seed * 1000003 + g);
-    let b = [[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]];
-    b = Engine.spawn(b, rng); b = Engine.spawn(b, rng);
-    let mv = 0, hit = null;
-    while (mv < 3000) {
-      const d = Engine.chooseMove(MODEL, b, mode, depth,
-                                  Engine.mulberry32(seed * 7919 + g * 1013 + mv));
-      if (d < 0) break;
-      const moved = Engine.moveBoard(b, d);
-      if (Engine.sameBoard(moved, b)) break;
-      b = Engine.spawn(moved, Engine.mulberry32(seed * 104729 + g * 7919 + mv));
-      mv++;
-      if (Math.max(...b.flat()) >= 2048) { hit = mv; break; }
-      if (Engine.isDead(b)) break;
-    }
-    const mx = Math.max(...b.flat());
-    best = Math.max(best, mx);
-    if (hit) { wins++; totalMoves += hit; }
-    log(`game ${g + 1}/${n}: ${hit ? "2048 in " + hit + " moves" : "failed, max tile " + mx}`);
-    await new Promise(r => setTimeout(r, 0));
-  }
-  const msg = `${wins}/${n} reached 2048` +
-    (wins ? `, mean ${(totalMoves / wins).toFixed(1)} moves` : "") + `, best tile ${best}`;
-  log(msg);
-}
-
-document.getElementById("play").onclick = () => {
-  running = !running;
-  document.getElementById("play").textContent = running ? "Pause" : "Play";
-  if (running) playLoop();
-};
-document.getElementById("step").onclick = () => { running = false; stepOnce(); };
-document.getElementById("reset").onclick = () => {
-  running = false; resetGame(parseInt(document.getElementById("seed").value, 10) || 1);
-};
-document.getElementById("bench").onclick = () => benchmark(20);
-
-if (MODEL) {
-  const m = MODEL.meta || {};
-  document.getElementById("subtitle").innerHTML =
-    `policy head: multinomial logistic regression &middot; value head: ridge regression &middot; ` +
-    `${MODEL.n_features} features &middot; teacher: depth ${m.teacher ? m.teacher.depth : "?"}, ` +
-    `${m.teacher ? m.teacher.games : "?"} games` +
-    (m.metrics && m.metrics.policy ? ` &middot; teacher agreement ` +
-      `${(100 * m.metrics.policy.val_agreement_with_teacher).toFixed(1)}%` : "");
-  if (m.metrics && m.metrics.value) {
-    document.getElementById("s-rmse").textContent =
-      m.metrics.value.val_rmse.toFixed(1) + " (teacher eval units)";
-  }
-  if (m.metrics && m.metrics.policy) {
-    document.getElementById("s-agree").textContent =
-      (100 * m.metrics.policy.val_agreement_with_teacher).toFixed(1) + "%";
-  }
-  if (!MODEL.value_moves) {
-    document.getElementById("s-to2048").parentElement.style.opacity = "0.4";
-    document.getElementById("s-to2048").textContent = "n/a";
-  }
-  resetGame(1);
-} else {
-  document.getElementById("subtitle").textContent =
-    "No model embedded - run tools/build_html.py with a trained model.json.";
-}
 </script>
 </body>
 </html>

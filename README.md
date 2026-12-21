@@ -1,142 +1,69 @@
-# 2048 with a linear model
+# 2048 + AI
 
-A 2048 agent whose decision making is **linear regression + logistic regression only**.
-No neural networks anywhere in the student.
-
-[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/swaftmc/2048-ai/blob/main/train.ipynb)
-
-**Fastest path:** open the notebook in Colab, pick Runtime -> GPU, press *Run all*. It
-clones this repo, trains the teacher, and hands you `model.json`. Then
-`python tools/build_html.py model.json` gives you `dist/2048.html` - one self-contained
-file you can double-click to play.
+A playable 2048 (single HTML file, works offline) with two AI engines, and a pipeline to train
+a strong neural-network player on a GPU (built for Kaggle).
 
 ```
-teacher  = depth-limited expectimax search (hand-written heuristic eval)   [torch]
-labels   = (board, move the teacher played, moves left until a 2048 tile)  [teacher games]
-student  = policy head : multinomial logistic regression  (which move)
-           value head  : ridge regression                (moves remaining)
-browser  = plays with either head, or a small expectimax over the value head
+python tools/build_web.py            # -> dist/2048.html  (or just open dist/2048.html)
 ```
 
-The search does the hard thinking offline; the browser runs one dot product per move.
+## The game
 
-## Quick start (no training needed)
+Open `dist/2048.html`. Play with arrows / WASD / swipe, or press **Hint**, **Space** (auto-play), **U** (undo).
 
-```
-# local CPU smoke run (~4 min): the teacher reaches a 2048 tile in ~1 game in 6
-python -m src.pipeline --games 12 --depth 2 --cell-samples 16 --batch 6 --out model.json
+| engine | needs training? | strength (measured, headless, same code as the page) |
+|---|---|---|
+| **Expectimax search** (hand-written heuristic, lookup tables) | no | depth 2: mean score ~65k, 2048 in ~90% of games, 0.1 ms/move; depth 3: ~87k mean, 1.2 ms/move (only 6-10 games each - indicative, not precise) |
+| **Neural net** (your `model.json`) | yes | whatever you trained - the page shows the model's own eval stats when loaded |
 
-# the real run: Colab GPU, depth 4 (see train.ipynb for the memory-aware settings)
-python -m src.pipeline --games 300 --depth 4 --cell-samples 4 --batch 4 --out model.json
+Drop a `model.json` on the page (or bundle it: `python tools/build_web.py runs/a/model.json`).
+Re-measure anything headlessly with `node tools/bench.js search 3 20` or `node tools/bench.js nn model.json 20`.
 
-python tools/build_html.py model.json      # -> dist/2048.html
-python tools/check_build.py                # verify the built file (model embedded, JS runs)
-```
+## The neural net
 
-Then double-click `dist/2048.html`. It is a single self-contained file: the weights are
-embedded as base64, so it runs offline with no server.
+**Afterstate value network, trained by batched TD learning, no teacher.**
 
-## Training on a GPU (Colab)
+* `V(afterstate)` = expected future score, where the *afterstate* is the board right after your
+  move and before the random tile. A move is chosen by `argmax reward/scale + gamma * V(afterstate)`.
+* Net: one-hot tile exponents -> 3x3 ResNet (no BatchNorm, zero-init residual branches) -> MLP -> scalar.
+  Default 64ch x 3 blocks (0.5M params); the notebook uses 128ch x 4 blocks.
+* Training (`ai2048/train.py`): thousands of games advance in lock-step on the GPU (the rules are
+  65k-entry lookup tables applied with gathers, `ai2048/game.py`). Transitions go in a replay buffer;
+  targets come from a slow EMA copy of the net, which also plays the games. Samples are randomly
+  rotated/flipped (8x data). Time-budgeted cosine LR, fp16 on CUDA, resumable checkpoints, and the
+  best periodic eval is kept as `best_model.json` because TD can wobble.
+* Inference: 1-ply greedy in the browser; in Python `--lookahead` adds a 2-ply expectimax over the net.
 
-**Open `train.ipynb` in Colab and press "Run all".** That is the whole workflow:
+### Train on Kaggle
 
-1. The setup cell pulls this repo (or uses the folder you are already in) and installs
-   torch / numpy / scikit-learn.
-2. The config cell sets the run size - edit it if you want.
-3. The smoke cell plays one teacher move on the GPU and prints the seconds-per-move and
-   the VRAM peak, so you can size the real run before committing to it.
-4. The run cell trains and writes `model.json`.
-5. The last cell saves it to Google Drive and downloads it.
+1. Upload `notebooks/kaggle_train.ipynb` (File -> Import), set **Accelerator = GPU** and **Internet = On**.
+2. Run the speed-check cell, then do a ~1 hour pilot (`HOURS = 1`) and read the `EVAL` lines. Scores
+   should climb over the first hour; if not, stop and tell me - don't burn the full budget.
+3. Set `HOURS` (up to ~10 per session) and Save & Run All. Output: `model.json`, `best_model.json`,
+   `metrics.json`, `last.pt`, and `2048.html` with the net bundled.
 
-Open it from GitHub with the **Open in Colab** badge, or upload `train.ipynb` - either
-way Colab clones this repo into `/content` and the setup cell finds it.
+Locally (any machine with torch): `python -m ai2048.train --out runs/a --hours 1` then
+`python -m ai2048.evaluate runs/a/model.json --games 200 [--lookahead]`.
 
-Useful knobs (config cell):
+### Honest status
 
-* `GAMES` - teacher games to play. A game is ~1000 moves, so the wall clock is roughly
-  `GAMES * 1000 / BATCH * seconds_per_batch_move`.
-* `DEPTH` - expectimax depth. Measured on CPU: depth 2 reaches a 2048 tile in 17-50% of
-  games, depth 3 in 75%. Depth 4 is the quality setting but costs ~8x the leaves.
-* `CELL_SAMPLES` - empty cells enumerated per chance node (16 = exact, 8 = sampled).
-  Leaves per move per game = `(8 * CELL_SAMPLES) ** DEPTH`.
-* `BATCH` - games the teacher plays in parallel. Keep
-  `BATCH * leaves * 64 bytes` under ~4 GB of VRAM.
-
-Then build the app locally:
-
-```
-python tools/build_html.py <downloaded model.json>    # -> dist/2048.html
-```
-
-## What the numbers mean
-
-| metric | meaning |
-|---|---|
-| `teacher.success_rate` | how often the teacher itself reached a 2048 tile |
-| `teacher.mean_moves_to_2048` | the teacher's move count to 2048 (the target to beat) |
-| `policy.val_agreement_with_teacher` | **accuracy**: how often the logistic head picks the teacher's move, on held-out positions (illegal moves count as wrong) |
-| `value.val_rmse_moves` | how far the value head is off, in the value target's units |
-| `student.search_depth2.success_rate` | how often the *student* reaches 2048 in the browser's own search |
-
-### How strong the teacher is
-
-The teacher is a search, and its depth is what decides whether the student can reach
-2048. Measured on this machine (4-8 games per row, one tile per move, 90/10 spawns):
-
-| teacher depth | reached 2048 | moves to 2048 | best tile |
-|---|---|---|---|
-| 1 (greedy on the heuristic) | 0% | - | 512 |
-| 2 (exact chance nodes) | 17-50% | ~1000 | 2048 |
-| 3 (exact chance nodes) | 75% | ~984 | 2048 |
-| 4 (sampled cells, GPU) | the setting that gets there consistently | | |
-
-So the quality run needs depth 4, which is what the Colab notebook is for. Reproduce
-any row with `python -m tools.tune_eval --games 4 --depth 3 --samples 16`.
-
-### The value target
-
-The value head is trained on `moves_to_2048` (how many moves the teacher had left when
-it reached a 2048 tile). If the teacher rarely gets there, that target collapses to a
-constant and carries no signal, so the pipeline falls back to `teacher_eval`: the
-teacher's own evaluation of the position, negated so that "lower is better" still holds.
-The browser's search only uses the *ordering* of the value, so it works with either
-target; the metrics panel tells you which one a model was trained on.
+I developed this on a CPU-only sandbox with no GPU. The pipeline is tested (rules vs a reference,
+Python-vs-JS parity for rules/net/slide animation, training smoke + resume, lookahead vs brute force),
+and a 10-minute CPU run with a tiny net climbed from ~1.6k to ~7.5k greedy mean score, with 2-ply
+lookahead roughly doubling that - but **no full-scale GPU run has been done**, so I can't promise the
+net reaches 2048 reliably, or beats the expectimax engine, until you run the pilot. Knobs if it stalls:
+`--gamma 0.995`, lower `--lr`, wider net, more `--updates-per-step`.
+A small CPU-trained demo was observed to dip after peaking early, which is why `best_model.json` exists.
 
 ## Layout
 
 ```
-src/engine.py      2048 rules in numpy (authoritative reference)
-src/features.py    104 board features (numpy)
-src/teacher.py     torch expectimax teacher + evaluation function
-src/dataset.py     teacher games -> labelled dataset
-src/student.py     logistic + ridge heads, search agent, evaluation
-src/pipeline.py    driver: teacher -> labels -> fit -> model.json -> metrics
-web/engine.js      JS mirror of the rules + features + inference
-web/index.html     the app (watch mode, metrics panel, benchmark)
-tools/build_html.py inlines engine.js + the model -> dist/2048.html
-tools/check_build.py smoke-checks the built file (model embedded, app script parses, JS plays)
-tools/tune_eval.py grid/random search over the teacher's evaluation weights
-tools/ref_teacher.py slow recursive reference search used to validate the fast one
-test/test_sync.py  rule tests + numpy/torch/JS parity checks
+ai2048/game.py      batched rules on torch (table lookups), symmetries, reference implementation
+ai2048/model.py     net + model.json export/import
+ai2048/agent.py     greedy / symmetry-averaged / 2-ply lookahead play
+ai2048/train.py     TD trainer (CLI)       ai2048/evaluate.py   evaluation (CLI)
+web/                game.js (rules) search.js (expectimax) nn.js (inference) app.js + index.html + style.css
+tools/build_web.py  bundle into dist/2048.html     tools/bench.js  headless engine benchmark
+notebooks/          Kaggle training notebook
+tests/              python -m pytest tests -q   (JS parity tests need node)
 ```
-
-## Tests
-
-```
-python test/test_sync.py          # or: python -m pytest test/test_sync.py -q
-```
-
-Covers the merge rules, the 90/10 spawn, numpy-vs-torch move parity, the vectorised
-teacher vs a plain recursive reference search, and Python-vs-JS parity for the features
-and the model inference. The parity checks matter: the browser must play exactly the
-game the model was trained on.
-
-## Notes and limits
-
-* The student is linear, so it inherits the teacher's ceiling. If the teacher only
-  reaches 512, the student will too - deepen the search or retune the evaluation
-  (`tools/tune_eval.py`) rather than adding features.
-* The browser search uses exact chance nodes at depth 1-2 and sampled cells at depth 3
-  to stay interactive.
-* `web/engine.js` and `src/engine.py` are deliberate duplicates (one language each).
-  `test/test_sync.py` is what keeps them honest.
