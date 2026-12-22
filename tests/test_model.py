@@ -114,3 +114,17 @@ def test_nstep_returns_match_bruteforce():
             r = sum(gamma ** (k - 1) * rew[t + k][g] for k in range(1, end - t))
             want_r, want_end, want_d = got[(t, g)]
             assert want_end == end and abs(want_r - r) < 1e-4 and abs(want_d - gamma ** (end - t - 1)) < 1e-6
+
+
+def test_rollout_search():
+    from ai2048.agent import play_games_rollout, rollout_q
+    net, g = randomised(), Game(seed=0)
+    boards = g.new_boards(3)
+    greedy, legal, _, _ = q_values(net, g, boards, 1000.0, gamma=0.9)
+    q0, _ = rollout_q(net, g, boards, 1000.0, 0.9, depth=0)
+    assert torch.allclose(q0, greedy)
+    # chunking must not change shapes or legality, and games must finish
+    q, lg = rollout_q(net, g, boards, 1000.0, 0.9, depth=3, rollouts=4, chunk=7)
+    assert torch.equal(lg, legal) and q.shape == (3, 4) and (q[~lg] < -1e8).all() and q[lg].isfinite().all()
+    s, _, mv = play_games_rollout(net, g, 2, 1000.0, depth=2, rollouts=2)
+    assert (mv > 5).all() and (s > 0).all()

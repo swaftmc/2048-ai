@@ -1,6 +1,8 @@
 """Acting with a value network: greedy 1-ply over afterstates, optional symmetry averaging."""
 from __future__ import annotations
 
+import time
+
 import torch
 
 from ai2048.game import Game, apply_sym, sym_perms
@@ -125,4 +127,63 @@ def play_games_lookahead(net, game: Game, n_games: int, reward_scale: float, gam
         boards = torch.where(alive[:, None], nxt, boards)
         score += torch.where(alive, reward, torch.zeros_like(reward)).double()
         moves += alive.long()
+    return score.cpu(), boards.long().max(1).values.cpu(), moves.cpu()
+
+
+@torch.no_grad()
+def rollout_q(net, game: Game, boards, reward_scale: float, gamma: float = 1.0, amp=False,
+              depth: int = 20, rollouts: int = 32, chunk: int = 8192):
+    """Look `depth` moves ahead by sampling: for every move, play `rollouts` futures (random
+    spawns, greedy net moves) and average the score collected plus V at the horizon.
+
+    A full expectimax tree that deep is impossible; sampling costs only
+    4 * rollouts * depth net calls per move. depth=0 is plain greedy. Returns (q, legal)."""
+    after, reward, legal = game.afterstates(boards)
+    q0 = reward / reward_scale
+    if depth == 0:
+        return (q0 + gamma * afterstate_values(net, after, False, amp)).masked_fill(~legal, NEG), legal
+    sims = after.reshape(-1, 16).repeat_interleave(rollouts, 0)  # (N*4*R, 16)
+    alive = legal.reshape(-1).repeat_interleave(rollouts)
+    total = torch.zeros(sims.shape[0], device=sims.device)
+    for lo in range(0, sims.shape[0], chunk):
+        cur = sims[lo:lo + chunk]
+        live = alive[lo:lo + chunk].clone()
+        acc = total[lo:lo + chunk]  # a view: updates land in `total`
+        disc = gamma
+        for d in range(depth):
+            state = game.spawn(cur)
+            q, lg, nxt, r = q_values(net, game, state, reward_scale, amp=amp, gamma=gamma)
+            a = q.argmax(1)
+            ar = torch.arange(cur.shape[0], device=cur.device)
+            live &= lg.any(1)
+            gain = q[ar, a] if d == depth - 1 else r[ar, a] / reward_scale
+            acc += torch.where(live, disc * gain, torch.zeros_like(acc))
+            cur = nxt[ar, a]
+            disc *= gamma
+    q = q0 + total.view(boards.shape[0], 4, rollouts).mean(2)
+    return q.masked_fill(~legal, NEG), legal
+
+
+@torch.no_grad()
+def play_games_rollout(net, game: Game, n_games: int, reward_scale: float, gamma=1.0, amp=False,
+                       depth: int = 20, rollouts: int = 32, max_steps: int = 200_000, log=None):
+    """Like play_games but every move is picked by rollout_q."""
+    boards = game.new_boards(n_games)
+    alive = torch.ones(n_games, dtype=torch.bool, device=game.device)
+    score = torch.zeros(n_games, device=game.device, dtype=torch.float64)
+    moves = torch.zeros(n_games, device=game.device, dtype=torch.long)
+    start = last = time.time()
+    for step in range(max_steps):
+        q, legal = rollout_q(net, game, boards, reward_scale, gamma, amp, depth, rollouts)
+        alive &= legal.any(1)
+        if not alive.any():
+            break
+        nxt, reward, _ = game.step(boards, q.argmax(1))
+        boards = torch.where(alive[:, None], nxt, boards)
+        score += torch.where(alive, reward, torch.zeros_like(reward)).double()
+        moves += alive.long()
+        if log and time.time() - last > 60:
+            last = time.time()
+            log(f"[{(last - start) / 60:5.1f}m] move {step + 1}: {int(alive.sum())}/{n_games} games alive, "
+                f"best tile {1 << int(boards.max())}, mean score so far {score.mean().item():,.0f}")
     return score.cpu(), boards.long().max(1).values.cpu(), moves.cpu()
