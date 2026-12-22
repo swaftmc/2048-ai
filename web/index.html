@@ -59,8 +59,9 @@
     </div>
     <div class="panel">
       <h2>Neural net</h2>
-      <p class="muted" id="model-info">No model loaded. Train one with <code>python -m ai2048.train</code> (see the README), then drop its <code>model.json</code> anywhere on this page.</p>
-      <label class="muted"><input type="file" id="file" accept=".json,application/json"></label>
+      <p class="muted" id="model-info">No model loaded. Press the button (or drop the file on this page) and pick the <code>model.json</code> or <code>best_model.json</code> that training wrote.</p>
+      <button id="load">Load trained model</button>
+      <input type="file" id="file" accept=".json,application/json" hidden>
     </div>
   </div>
 </div>

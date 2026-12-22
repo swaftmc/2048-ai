@@ -144,13 +144,39 @@
 
   // ---------------------------------------------------------------- model loading
   function loadModel(doc, name) {
-    try { net = new A.NN.Net(doc); } catch (e) { alert('Could not load model: ' + e.message); return; }
+    try { net = new A.NN.Net(doc); } catch (e) { alert('Could not load model: ' + e.message); return false; }
     const m = net.meta.eval_greedy;
     $('model-info').textContent = `${name} · ${(net.W)} ch · ${net.blocks.length} blocks` +
       (m ? ` · greedy mean score ${Math.round(m.mean_score).toLocaleString()}, 2048 in ${(100 * (m.reach['2048'] || 0)).toFixed(0)}% of ${m.games} games` : '');
-    $('engine').querySelector('option[value=nn]').disabled = false;
+    const opt = $('engine').querySelector('option[value=nn]');
+    opt.disabled = false; opt.textContent = 'Neural net (your model)';
     $('engine').value = 'nn'; syncEngine();
+    return true;
   }
+  function importFile(f) {
+    if (!f) return;
+    f.text().then((t) => {
+      let doc;
+      try { doc = JSON.parse(t); } catch (e) {
+        alert(`${f.name} is not a model file. Pick model.json or best_model.json (last.pt is only for resuming training).`);
+        return;
+      }
+      if (loadModel(doc, f.name)) remember({ doc, name: f.name });
+    });
+  }
+  // The last imported model is kept in IndexedDB (too big for localStorage) so a reload keeps it.
+  function store(mode, fn) {
+    try {
+      const open = indexedDB.open('2048ai', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('model');
+      open.onsuccess = () => fn(open.result.transaction('model', mode).objectStore('model'));
+    } catch (e) { /* storage blocked: the model just has to be picked again */ }
+  }
+  const remember = (saved) => store('readwrite', (s) => s.put(saved, 'last'));
+  const restore = () => store('readonly', (s) => {
+    const get = s.get('last');
+    get.onsuccess = () => { if (get.result && !net) loadModel(get.result.doc, get.result.name); };
+  });
   function syncEngine() { $('depth-row').style.display = engine() === 'nn' ? 'none' : ''; showValues(null); }
 
   // ---------------------------------------------------------------- input
@@ -177,12 +203,13 @@
   $('undo').onclick = undo; $('hint-btn').onclick = hint;
   $('auto').onclick = () => (auto ? stopAuto() : startAuto());
   $('engine').onchange = syncEngine;
-  $('file').onchange = (e) => { const f = e.target.files[0]; if (f) f.text().then((t) => loadModel(JSON.parse(t), f.name)); };
+  $('load').onclick = () => $('file').click();
+  $('file').onchange = (e) => { importFile(e.target.files[0]); e.target.value = ''; };
   document.body.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('drop'); });
   document.body.addEventListener('dragleave', () => document.body.classList.remove('drop'));
   document.body.addEventListener('drop', (e) => {
     e.preventDefault(); document.body.classList.remove('drop');
-    const f = e.dataTransfer.files[0]; if (f) f.text().then((t) => loadModel(JSON.parse(t), f.name));
+    importFile(e.dataTransfer.files[0]);
   });
 
   // ---------------------------------------------------------------- start
@@ -193,5 +220,6 @@
     else newGame();
   } catch (e) { newGame(); }
   updateButtons(); showValues(null);
+  restore();
   window.addEventListener('resize', () => { for (const [id, el] of els) el.style.fontSize = ''; rebuild(boardOf()); });
 })();
