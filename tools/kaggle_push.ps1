@@ -25,7 +25,9 @@ $root = Split-Path -Parent $PSScriptRoot
 $dir = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory -Path $dir | Out-Null
 try {
-    Copy-Item (Join-Path $root "notebooks/$notebook") (Join-Path $dir "train.ipynb")
+    # the code travels inside the notebook, so the GitHub repo can be private
+    python (Join-Path $root "tools/bundle_notebook.py") (Join-Path $root "notebooks/$notebook") (Join-Path $dir "train.ipynb")
+    if ($LASTEXITCODE -ne 0) { throw "could not build the notebook (is python installed?)" }
     $meta = [IO.File]::ReadAllText((Join-Path $root "kaggle/$metaFile"))
     $meta = $meta.Replace("KAGGLE_USERNAME", $user)
     # WriteAllText writes UTF-8 without a BOM, which the Kaggle CLI requires

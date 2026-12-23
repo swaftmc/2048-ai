@@ -22,7 +22,8 @@ if [ -z "$user" ] || [ "$user" = None ]; then
 fi
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
-cp "notebooks/$notebook" "$dir/train.ipynb"
+# the code travels inside the notebook, so the GitHub repo can be private
+python3 tools/bundle_notebook.py "notebooks/$notebook" "$dir/train.ipynb"
 sed "s/KAGGLE_USERNAME/$user/" "kaggle/$meta" > "$dir/kernel-metadata.json"
 kaggle kernels push -p "$dir" $gpu
 echo "Status:  kaggle kernels status $user/$slug"
