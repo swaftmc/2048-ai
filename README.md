@@ -29,6 +29,12 @@ within 2 minutes (training-game statistics, no look-ahead).
 Train it on Kaggle (`notebooks/kaggle_ntuple.ipynb`, CPU) with `tools\kaggle_push.ps1`, download the
 output, then load `ntuple_model.bin.gz` in the page.
 
+## Neural net taught by the n-tuple network (GPU)
+
+`ai2048/distill.py` copies the n-tuple network's move ranking and values into the neural net, then
+`ai2048.train --init` fine-tunes it by self-play. `tools\\kaggle_push.ps1` runs the whole thing
+(`notebooks/kaggle_distill.ipynb`, ~10 GPU hours). Only smoke-tested so far.
+
 ## The neural net
 
 **Afterstate value network, trained by batched TD learning, no teacher.**

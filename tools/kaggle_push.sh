@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Push the training notebook to Kaggle and start it on a GPU. Run on your own machine.
 #   kaggle auth login    # once, opens the browser (or set KAGGLE_API_TOKEN instead)
-#   tools/kaggle_push.sh         # n-tuple network (strongest, CPU, no GPU quota)
-#   tools/kaggle_push.sh net     # the neural net on a GPU
+#   tools/kaggle_push.sh          # neural net taught by the n-tuple network (GPU, ~10 h)
+#   tools/kaggle_push.sh ntuple   # n-tuple network alone (CPU, no GPU quota)
+#   tools/kaggle_push.sh net      # TD from scratch on a GPU
 #   kaggle kernels status <you>/2048-ai-train
 #   kaggle kernels output <you>/2048-ai-train -p out/   # log + model.json
 set -euo pipefail
-if [ "${1:-ntuple}" = net ]; then
+if [ "${1:-distill}" = distill ]; then
+    notebook=kaggle_distill.ipynb meta=kernel-metadata-distill.json slug=2048-ai-distill gpu="--accelerator NvidiaTeslaT4"
+elif [ "$1" = net ]; then
     notebook=kaggle_train.ipynb meta=kernel-metadata.json slug=2048-ai-train gpu="--accelerator NvidiaTeslaT4"
 else
     notebook=kaggle_ntuple.ipynb meta=kernel-metadata-ntuple.json slug=2048-ai-ntuple gpu=""

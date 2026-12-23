@@ -30,7 +30,7 @@ import torch.nn.functional as F
 
 from ai2048.agent import afterstate_values, play_games, summarize
 from ai2048.game import Game, apply_sym, sym_perms
-from ai2048.model import AfterstateNet, NetConfig, export_json, n_params
+from ai2048.model import AfterstateNet, NetConfig, export_json, load_json, n_params
 
 
 @dataclass
@@ -139,7 +139,8 @@ def tile_hist(max_exps: list[int]) -> str:
     return " ".join(out)
 
 
-def train(cfg: TrainConfig, out_dir: str, resume: bool = True, device: str | None = None, log=print):
+def train(cfg: TrainConfig, out_dir: str, resume: bool = True, device: str | None = None, log=print,
+          init: str | None = None):
     os.makedirs(out_dir, exist_ok=True)
     dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
     torch.manual_seed(cfg.seed)
@@ -150,6 +151,8 @@ def train(cfg: TrainConfig, out_dir: str, resume: bool = True, device: str | Non
     use_amp = cfg.amp and dev.type == "cuda"
 
     net = AfterstateNet(cfg.net).to(dev)  # online net: receives gradients
+    if init:  # start from an exported model (e.g. a distilled one); a checkpoint below wins
+        net.load_state_dict(load_json(init)[0].state_dict())
     ema = copy.deepcopy(net).eval()  # slow copy: plays the games, produces TD targets
     for p in ema.parameters():
         p.requires_grad_(False)
@@ -340,6 +343,7 @@ def main(argv=None):
     ap.add_argument("--eval-games", type=int, default=256)
     ap.add_argument("--final-eval-games", type=int, default=1000)
     ap.add_argument("--debug", action="store_true", help="extra diagnostics in the log")
+    ap.add_argument("--init", default=None, help="model.json to fine-tune (sets the net size and reward scale)")
     ap.add_argument("--no-amp", action="store_true")
     ap.add_argument("--no-resume", action="store_true")
     ap.add_argument("--seed", type=int, default=0)
@@ -355,7 +359,10 @@ def main(argv=None):
         lr_final=a.lr_final, ema=a.ema, gamma=a.gamma, nstep=a.nstep, epsilon=a.epsilon, hours=a.hours, steps=a.steps,
         eval_every_min=a.eval_every_min, eval_games=a.eval_games,
         final_eval_games=a.final_eval_games, amp=not a.no_amp, seed=a.seed, debug=a.debug)
-    train(cfg, a.out, resume=not a.no_resume, device=a.device)
+    if a.init:
+        init_net, cfg.reward_scale, _ = load_json(a.init)
+        cfg.net = init_net.cfg
+    train(cfg, a.out, resume=not a.no_resume, device=a.device, init=a.init)
 
 
 if __name__ == "__main__":

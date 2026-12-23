@@ -4,11 +4,13 @@
 #   kaggle auth login          # once, opens the browser (or set KAGGLE_API_TOKEN instead)
 #   powershell -ExecutionPolicy Bypass -File tools\kaggle_push.ps1
 #
-# Default: the n-tuple network (strongest, CPU, no GPU quota).  -Model net: the neural net on a GPU.
-param([ValidateSet("ntuple", "net")][string]$Model = "ntuple")
+# Default (distill): neural net taught by the n-tuple network, ~10 h on a GPU.
+# -Model ntuple: the n-tuple network alone (CPU, no GPU quota).  -Model net: TD from scratch on a GPU.
+param([ValidateSet("distill", "ntuple", "net")][string]$Model = "distill")
 $ErrorActionPreference = "Stop"
 
-if ($Model -eq "net") { $notebook = "kaggle_train.ipynb"; $metaFile = "kernel-metadata.json"; $slug = "2048-ai-train" }
+if ($Model -eq "distill") { $notebook = "kaggle_distill.ipynb"; $metaFile = "kernel-metadata-distill.json"; $slug = "2048-ai-distill" }
+elseif ($Model -eq "net") { $notebook = "kaggle_train.ipynb"; $metaFile = "kernel-metadata.json"; $slug = "2048-ai-train" }
 else { $notebook = "kaggle_ntuple.ipynb"; $metaFile = "kernel-metadata-ntuple.json"; $slug = "2048-ai-ntuple" }
 
 # take the username from the CLI's login unless KAGGLE_USERNAME is set
@@ -29,8 +31,8 @@ try {
     # WriteAllText writes UTF-8 without a BOM, which the Kaggle CLI requires
     [IO.File]::WriteAllText((Join-Path $dir "kernel-metadata.json"), $meta)
 
-    if ($Model -eq "net") { kaggle kernels push -p $dir --accelerator NvidiaTeslaT4 }
-    else { kaggle kernels push -p $dir }
+    if ($Model -eq "ntuple") { kaggle kernels push -p $dir }
+    else { kaggle kernels push -p $dir --accelerator NvidiaTeslaT4 }
     if ($LASTEXITCODE -ne 0) { throw "kaggle kernels push failed (exit $LASTEXITCODE)" }
 
     Write-Host ""

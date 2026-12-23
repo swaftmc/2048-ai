@@ -41,3 +41,20 @@ def test_export_header_and_payload():
     assert (end + 1) % 2 == 0 and head["meta"] == {"a": 1}
     q = np.frombuffer(raw[end + 1:], dtype="<i2")
     assert np.allclose(q * head["scale"], w, atol=head["scale"])
+
+
+def test_torch_teacher_matches_cpp(tmp_path):
+    import torch
+
+    from ai2048.teacher import N_WEIGHTS, NTupleTeacher
+
+    exe = tmp_path / "ntuple"
+    subprocess.run(["g++", "-O2", "-pthread", "-std=c++17", "ntuple/ntuple.cpp", "-o", str(exe)], check=True)
+    i = np.arange(N_WEIGHTS, dtype=np.uint64)
+    w = (((i * 2654435761) & 0xFFFFFFFF) % 201).astype(np.float32) - 100  # same fill as `value @test`
+    rnd = random.Random(1)
+    boards = [[rnd.randint(0, 15) for _ in range(16)] for _ in range(50)]
+    ints = "\n".join(str(sum(v << (4 * k) for k, v in enumerate(b))) for b in boards)
+    cpp = subprocess.run([str(exe), "value", "@test"], input=ints, capture_output=True, text=True, check=True)
+    got = NTupleTeacher(w).value(torch.tensor(boards)).tolist()
+    assert got == [float(x) for x in cpp.stdout.split()]
