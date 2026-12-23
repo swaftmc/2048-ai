@@ -3,7 +3,13 @@
 #   pip install kaggle
 #   kaggle auth login          # once, opens the browser (or set KAGGLE_API_TOKEN instead)
 #   powershell -ExecutionPolicy Bypass -File tools\kaggle_push.ps1
+#
+# Default: the n-tuple network (strongest, CPU, no GPU quota).  -Model net: the neural net on a GPU.
+param([ValidateSet("ntuple", "net")][string]$Model = "ntuple")
 $ErrorActionPreference = "Stop"
+
+if ($Model -eq "net") { $notebook = "kaggle_train.ipynb"; $metaFile = "kernel-metadata.json"; $slug = "2048-ai-train" }
+else { $notebook = "kaggle_ntuple.ipynb"; $metaFile = "kernel-metadata-ntuple.json"; $slug = "2048-ai-ntuple" }
 
 # take the username from the CLI's login unless KAGGLE_USERNAME is set
 $user = $env:KAGGLE_USERNAME
@@ -17,18 +23,19 @@ $root = Split-Path -Parent $PSScriptRoot
 $dir = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory -Path $dir | Out-Null
 try {
-    Copy-Item (Join-Path $root "notebooks/kaggle_train.ipynb") (Join-Path $dir "train.ipynb")
-    $meta = [IO.File]::ReadAllText((Join-Path $root "kaggle/kernel-metadata.json"))
+    Copy-Item (Join-Path $root "notebooks/$notebook") (Join-Path $dir "train.ipynb")
+    $meta = [IO.File]::ReadAllText((Join-Path $root "kaggle/$metaFile"))
     $meta = $meta.Replace("KAGGLE_USERNAME", $user)
     # WriteAllText writes UTF-8 without a BOM, which the Kaggle CLI requires
     [IO.File]::WriteAllText((Join-Path $dir "kernel-metadata.json"), $meta)
 
-    kaggle kernels push -p $dir --accelerator NvidiaTeslaT4
+    if ($Model -eq "net") { kaggle kernels push -p $dir --accelerator NvidiaTeslaT4 }
+    else { kaggle kernels push -p $dir }
     if ($LASTEXITCODE -ne 0) { throw "kaggle kernels push failed (exit $LASTEXITCODE)" }
 
     Write-Host ""
-    Write-Host "Check progress:   kaggle kernels status $($user)/2048-ai-train"
-    Write-Host "Download results: kaggle kernels output $($user)/2048-ai-train -p out"
+    Write-Host "Check progress:   kaggle kernels status $($user)/$slug"
+    Write-Host "Download results: kaggle kernels output $($user)/$slug -p out"
 }
 finally {
     Remove-Item -Recurse -Force $dir

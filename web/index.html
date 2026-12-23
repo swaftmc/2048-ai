@@ -59,9 +59,9 @@
     </div>
     <div class="panel">
       <h2>Neural net</h2>
-      <p class="muted" id="model-info">No model loaded. Press the button (or drop the file on this page) and pick the <code>model.json</code> or <code>best_model.json</code> that training wrote.</p>
+      <p class="muted" id="model-info">No model loaded. Press the button (or drop the file on this page) and pick <code>ntuple_model.bin.gz</code> (strongest) or a <code>model.json</code> from training.</p>
       <button id="load">Load trained model</button>
-      <input type="file" id="file" accept=".json,application/json" hidden>
+      <input type="file" id="file" accept=".json,.gz" hidden>
     </div>
   </div>
 </div>
@@ -69,6 +69,7 @@
 <script src="game.js"></script>
 <script src="search.js"></script>
 <script src="nn.js"></script>
+<script src="ntuple.js"></script>
 <script src="app.js"></script>
 <!--/SCRIPTS-->
 </body>

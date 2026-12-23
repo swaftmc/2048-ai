@@ -19,7 +19,7 @@ def build(model: str | None, out: str) -> Path:
     parts = []
     if model:
         parts.append(f"<script>window.AI2048_MODEL = {Path(model).read_text().strip()};</script>")
-    for name in ("game.js", "search.js", "nn.js", "app.js"):
+    for name in ("game.js", "search.js", "nn.js", "ntuple.js", "app.js"):
         parts.append(f"<script>\n{(web / name).read_text()}\n</script>")
     scripts = "\n".join(parts)
     html = re.sub(r"<!--SCRIPTS-->.*?<!--/SCRIPTS-->", lambda m: scripts, html, flags=re.S)

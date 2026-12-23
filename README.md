@@ -19,6 +19,16 @@ Open `dist/2048.html`. Play with arrows / WASD / swipe, or press **Hint**, **Spa
 Drop a `model.json` on the page (or bundle it: `python tools/build_web.py runs/a/model.json`).
 Re-measure anything headlessly with `node tools/bench.js search 3 20` or `node tools/bench.js nn model.json 20`.
 
+## The n-tuple network (strongest)
+
+`ntuple/ntuple.cpp`: four 6-cell lookup-table patterns under all 8 symmetries, afterstate TD(0) with
+temporal-coherence learning rates, learning each game backwards. A linear model, not a deep net, and
+far stronger here: a sandbox run on 4 CPU cores reached mean score ~116k and 2048 in ~98% of games
+within 2 minutes (training-game statistics, no look-ahead).
+
+Train it on Kaggle (`notebooks/kaggle_ntuple.ipynb`, CPU) with `tools\kaggle_push.ps1`, download the
+output, then load `ntuple_model.bin.gz` in the page.
+
 ## The neural net
 
 **Afterstate value network, trained by batched TD learning, no teacher.**

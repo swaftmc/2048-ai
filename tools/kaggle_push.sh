@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 # Push the training notebook to Kaggle and start it on a GPU. Run on your own machine.
 #   kaggle auth login    # once, opens the browser (or set KAGGLE_API_TOKEN instead)
-#   tools/kaggle_push.sh
+#   tools/kaggle_push.sh         # n-tuple network (strongest, CPU, no GPU quota)
+#   tools/kaggle_push.sh net     # the neural net on a GPU
 #   kaggle kernels status <you>/2048-ai-train
 #   kaggle kernels output <you>/2048-ai-train -p out/   # log + model.json
 set -euo pipefail
+if [ "${1:-ntuple}" = net ]; then
+    notebook=kaggle_train.ipynb meta=kernel-metadata.json slug=2048-ai-train gpu="--accelerator NvidiaTeslaT4"
+else
+    notebook=kaggle_ntuple.ipynb meta=kernel-metadata-ntuple.json slug=2048-ai-ntuple gpu=""
+fi
 cd "$(dirname "$0")/.."
 user=${KAGGLE_USERNAME:-$(kaggle config view | sed -n 's/^- username: //p' | head -1)}
 if [ -z "$user" ] || [ "$user" = None ]; then
@@ -13,8 +19,8 @@ if [ -z "$user" ] || [ "$user" = None ]; then
 fi
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
-cp notebooks/kaggle_train.ipynb "$dir/train.ipynb"
-sed "s/KAGGLE_USERNAME/$user/" kaggle/kernel-metadata.json > "$dir/kernel-metadata.json"
-kaggle kernels push -p "$dir" --accelerator NvidiaTeslaT4
-echo "Status:  kaggle kernels status $user/2048-ai-train"
-echo "Results: kaggle kernels output $user/2048-ai-train -p out"
+cp "notebooks/$notebook" "$dir/train.ipynb"
+sed "s/KAGGLE_USERNAME/$user/" "kaggle/$meta" > "$dir/kernel-metadata.json"
+kaggle kernels push -p "$dir" $gpu
+echo "Status:  kaggle kernels status $user/$slug"
+echo "Results: kaggle kernels output $user/$slug -p out"

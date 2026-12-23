@@ -102,7 +102,7 @@
   function think() {
     const b = boardOf(), t0 = performance.now();
     let r, detail;
-    if (engine() === 'nn' && net) { r = net.choose(b); detail = 'net'; }
+    if (engine() === 'nn' && net) { r = net.choose(b); detail = 'trained model'; }
     else { const d = depthFor(b); r = A.search.choose(b, d); detail = `depth ${d} · ${r.nodes.toLocaleString()} nodes`; }
     $('s-think').textContent = (performance.now() - t0).toFixed(0) + ' ms';
     $('s-detail').textContent = detail;
@@ -117,7 +117,7 @@
       c.classList.toggle('illegal', r && !ok);
       c.classList.toggle('best', !!r && d === r.move);
       c.querySelector('.fill').style.height = r && ok ? (hi > lo ? 12 + 88 * (vals[d] - lo) / (hi - lo) : 60) + '%' : '0';
-      c.querySelector('.n').textContent = r && ok ? (engine() === 'nn' ? vals[d].toFixed(2) : (vals[d] / 1000).toFixed(0) + 'k') : '–';
+      c.querySelector('.n').textContent = r && ok ? (engine() === 'nn' && !(net instanceof A.NTuple) ? vals[d].toFixed(2) : (vals[d] / 1000).toFixed(0) + 'k') : '–';
     });
   }
   function hint() {
@@ -143,26 +143,38 @@
   function updateButtons() { $('undo').disabled = !history.length; $('hint-btn').disabled = over; $('auto').disabled = over; }
 
   // ---------------------------------------------------------------- model loading
-  function loadModel(doc, name) {
-    try { net = new A.NN.Net(doc); } catch (e) { alert('Could not load model: ' + e.message); return false; }
+  function useModel(model, name, description) {
+    net = model;
     const m = net.meta.eval_greedy;
-    $('model-info').textContent = `${name} · ${(net.W)} ch · ${net.blocks.length} blocks` +
-      (m ? ` · greedy mean score ${Math.round(m.mean_score).toLocaleString()}, 2048 in ${(100 * (m.reach['2048'] || 0)).toFixed(0)}% of ${m.games} games` : '');
+    $('model-info').textContent = `${name} · ${description}` +
+      (m ? ` · mean score ${Math.round(m.mean_score).toLocaleString()}, 2048 in ${(100 * (m.reach['2048'] || 0)).toFixed(0)}% of ${m.games} games` : '');
     const opt = $('engine').querySelector('option[value=nn]');
-    opt.disabled = false; opt.textContent = 'Neural net (your model)';
+    opt.disabled = false; opt.textContent = 'Your trained model';
     $('engine').value = 'nn'; syncEngine();
-    return true;
+  }
+  function loadNet(doc, name) {
+    const n = new A.NN.Net(doc);
+    useModel(n, name, `neural net, ${n.W} ch · ${n.blocks.length} blocks`);
+  }
+  // Accepts a neural net (json) or an n-tuple network (gzip). Returns false if the file is neither.
+  async function openModel(blob, name) {
+    try {
+      const magic = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+      if (magic[0] === 0x1f && magic[1] === 0x8b) {
+        $('model-info').textContent = `Loading ${name}…`;
+        const stream = blob.stream().pipeThrough(new DecompressionStream('gzip'));
+        useModel(A.NTuple.parse(await new Response(stream).arrayBuffer()), name, 'n-tuple network');
+      } else loadNet(JSON.parse(await blob.text()), name);
+      return true;
+    } catch (e) {
+      $('model-info').textContent = 'No model loaded.';
+      alert(`Could not load ${name}. Pick ntuple_model.bin.gz, model.json or best_model.json ` +
+        `(.pt and weights.bin are only for resuming training). Details: ${e.message}`);
+      return false;
+    }
   }
   function importFile(f) {
-    if (!f) return;
-    f.text().then((t) => {
-      let doc;
-      try { doc = JSON.parse(t); } catch (e) {
-        alert(`${f.name} is not a model file. Pick model.json or best_model.json (last.pt is only for resuming training).`);
-        return;
-      }
-      if (loadModel(doc, f.name)) remember({ doc, name: f.name });
-    });
+    if (f) openModel(f, f.name).then((ok) => ok && remember({ blob: f, name: f.name }));
   }
   // The last imported model is kept in IndexedDB (too big for localStorage) so a reload keeps it.
   function store(mode, fn) {
@@ -175,7 +187,7 @@
   const remember = (saved) => store('readwrite', (s) => s.put(saved, 'last'));
   const restore = () => store('readonly', (s) => {
     const get = s.get('last');
-    get.onsuccess = () => { if (get.result && !net) loadModel(get.result.doc, get.result.name); };
+    get.onsuccess = () => { if (get.result && get.result.blob && !net) openModel(get.result.blob, get.result.name); };
   });
   function syncEngine() { $('depth-row').style.display = engine() === 'nn' ? 'none' : ''; showValues(null); }
 
@@ -213,7 +225,7 @@
   });
 
   // ---------------------------------------------------------------- start
-  if (window.AI2048_MODEL) { loadModel(window.AI2048_MODEL, 'bundled model'); $('engine').value = 'search'; syncEngine(); }
+  if (window.AI2048_MODEL) { loadNet(window.AI2048_MODEL, 'bundled model'); $('engine').value = 'search'; syncEngine(); }
   try {
     const saved = JSON.parse(localStorage.getItem('2048game'));
     if (saved && !saved.over) { rebuild(saved.b); score = saved.score; moves = saved.moves; setScore(); }

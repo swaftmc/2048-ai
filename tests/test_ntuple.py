@@ -1,0 +1,43 @@
+"""C++ trainer <-> browser parity for the n-tuple network. Lightweight: no training."""
+import gzip
+import json
+import random
+import shutil
+import subprocess
+
+import numpy as np
+import pytest
+
+from tools.export_ntuple import pack
+
+pytestmark = pytest.mark.skipif(not (shutil.which("g++") and shutil.which("node")), reason="needs g++ and node")
+
+JS = """
+require('./web/game.js'); require('./web/ntuple.js');
+const A = globalThis.AI2048, boards = JSON.parse(process.argv[1]);
+const w = new Int16Array(4 * 2 ** 24);
+for (let i = 0; i < w.length; i++) w[i] = (Math.imul(i, 2654435761) >>> 0) % 201 - 100;
+const net = new A.NTuple({ format: '2048-ntuple', scale: 1 }, w);
+console.log(JSON.stringify(boards.map((b) => [net.value(Uint8Array.from(b)), net.choose(Uint8Array.from(b)).move])));
+"""
+
+
+def test_cpp_and_js_values_agree(tmp_path):
+    exe = tmp_path / "ntuple"
+    subprocess.run(["g++", "-O2", "-pthread", "-std=c++17", "ntuple/ntuple.cpp", "-o", str(exe)], check=True)
+    rnd = random.Random(0)
+    boards = [[rnd.randint(0, 15) if rnd.random() < 0.6 else 0 for _ in range(16)] for _ in range(50)]
+    ints = "\n".join(str(sum(v << (4 * i) for i, v in enumerate(b))) for b in boards)
+    cpp = subprocess.run([str(exe), "value", "@test"], input=ints, capture_output=True, text=True, check=True)
+    js = subprocess.run(["node", "-e", JS, json.dumps(boards)], capture_output=True, text=True, check=True)
+    assert [r[0] for r in json.loads(js.stdout)] == [float(x) for x in cpp.stdout.split()]
+
+
+def test_export_header_and_payload():
+    w = np.array([0.0, 100000.0, -100000.0, 7.0], dtype=np.float32)
+    raw = gzip.decompress(pack(w, {"a": 1}))
+    end = raw.index(b"\n")
+    head = json.loads(raw[:end])
+    assert (end + 1) % 2 == 0 and head["meta"] == {"a": 1}
+    q = np.frombuffer(raw[end + 1:], dtype="<i2")
+    assert np.allclose(q * head["scale"], w, atol=head["scale"])
