@@ -26,6 +26,9 @@ temporal-coherence learning rates, learning each game backwards. A linear model,
 far stronger here: a sandbox run on 4 CPU cores reached mean score ~116k and 2048 in ~98% of games
 within 2 minutes (training-game statistics, no look-ahead).
 
+The notebook trains the stronger layout (`train ... big`: 8 patterns, a second set of tables for boards
+holding 16384+, ~270 MB in the browser); its strength has not been measured yet.
+
 Train it on Kaggle (`notebooks/kaggle_ntuple.ipynb`, CPU) with `tools\kaggle_push.ps1`, download the
 output, then load `ntuple_model.bin.gz` in the page.
 

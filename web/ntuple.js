@@ -4,12 +4,15 @@
 (function (root) {
   'use strict';
   const A = (root.AI2048 = root.AI2048 || {});
-  const PATTERNS = [[0, 1, 2, 3, 4, 5], [4, 5, 6, 7, 8, 9], [0, 1, 2, 4, 5, 6], [4, 5, 6, 8, 9, 10]];
+  const LAYOUTS = {
+    4: [[0, 1, 2, 3, 4, 5], [4, 5, 6, 7, 8, 9], [0, 1, 2, 4, 5, 6], [4, 5, 6, 8, 9, 10]],
+    8: [[0, 1, 2, 4, 5, 6], [1, 2, 5, 6, 9, 13], [0, 1, 2, 3, 4, 5], [0, 1, 5, 6, 7, 10],
+      [0, 1, 2, 5, 9, 10], [0, 1, 5, 9, 13, 14], [0, 1, 5, 8, 9, 13], [0, 1, 2, 4, 6, 10]],
+  };
   const TABLE = 1 << 24;
 
-  const FEATURES = []; // [table offset, six cell indices]
-  (function build() {
-    const syms = [];
+  function features(patterns) { // [table offset, six cell indices]
+    const syms = [], out = [];
     for (let flip = 0; flip < 2; flip++) {
       for (let rot = 0; rot < 4; rot++) {
         let g = [0, 1, 2, 3].map((r) => [0, 1, 2, 3].map((c) => r * 4 + (flip ? 3 - c : c)));
@@ -17,13 +20,17 @@
         syms.push(g.flat());
       }
     }
-    PATTERNS.forEach((p, i) => syms.forEach((s) => FEATURES.push([i * TABLE, ...p.map((cell) => s[cell])])));
-  })();
+    patterns.forEach((p, i) => syms.forEach((s) => out.push([i * TABLE, ...p.map((cell) => s[cell])])));
+    return out;
+  }
 
   class NTuple {
     constructor(header, weights) {
       if (header.format !== '2048-ntuple') throw new Error('not a 2048 n-tuple file');
-      if (weights.length !== PATTERNS.length * TABLE) throw new Error('n-tuple file is truncated');
+      const n = header.patterns || 4;
+      this.stages = header.stages || 1;
+      if (!LAYOUTS[n] || weights.length !== this.stages * n * TABLE) throw new Error('n-tuple file is truncated');
+      this.features = features(LAYOUTS[n]); this.stageSize = n * TABLE;
       this.w = weights; this.scale = header.scale; this.meta = header.meta || {};
     }
 
@@ -35,17 +42,19 @@
     }
 
     value(b) {
-      const w = this.w;
+      const w = this.w, fs = this.features;
+      let base = 0;
+      if (this.stages > 1) for (let i = 0; i < 16; i++) if (b[i] >= 14) { base = this.stageSize; break; }
       let v = 0;
-      for (let k = 0; k < FEATURES.length; k++) {
-        const f = FEATURES[k];
-        v += w[f[0] + (b[f[1]] | (b[f[2]] << 4) | (b[f[3]] << 8) | (b[f[4]] << 12) | (b[f[5]] << 16) | (b[f[6]] << 20))];
+      for (let k = 0; k < fs.length; k++) {
+        const f = fs[k];
+        v += w[base + f[0] + (b[f[1]] | (b[f[2]] << 4) | (b[f[3]] << 8) | (b[f[4]] << 12) | (b[f[5]] << 16) | (b[f[6]] << 20))];
       }
       return v * this.scale;
     }
 
     /** Average over every spawn of the best follow-up move's reward + V. */
-    expect(after) {
+    expect(after, depth = 1) {
       const b = after.slice();
       let total = 0, n = 0;
       for (let i = 0; i < 16; i++) {
@@ -56,7 +65,7 @@
           let best = -Infinity;
           for (let d = 0; d < 4; d++) {
             const m = A.move(b, d);
-            if (m.moved) best = Math.max(best, m.reward + this.value(m.board));
+            if (m.moved) best = Math.max(best, m.reward + (depth > 1 ? this.expect(m.board, depth - 1) : this.value(m.board)));
           }
           total += (tile === 1 ? 0.9 : 0.1) * (best === -Infinity ? 0 : best);
         }
@@ -71,7 +80,7 @@
       for (let d = 0; d < 4; d++) {
         const m = A.move(board, d);
         if (!m.moved) continue;
-        const q = m.reward + (depth ? this.expect(m.board) : this.value(m.board));
+        const q = m.reward + (depth ? this.expect(m.board, depth) : this.value(m.board));
         values[d] = q;
         if (q > best) { best = q; move = d; }
       }

@@ -102,7 +102,12 @@
   function think() {
     const b = boardOf(), t0 = performance.now();
     let r, detail;
-    if (engine() === 'nn' && net) { r = net.choose(b); detail = 'trained model'; }
+    if (engine() === 'nn' && net instanceof A.NTuple) {
+      // search one spawn ahead, two when the board is nearly full (or as picked, capped at 2)
+      const v = $('depth').value;
+      const d = v === 'auto' ? (A.emptyCells(b).length <= 3 ? 2 : 1) : Math.min(+v, 2);
+      r = net.choose(b, d); detail = `trained model · depth ${d}`;
+    } else if (engine() === 'nn' && net) { r = net.choose(b); detail = 'trained model'; }
     else { const d = depthFor(b); r = A.search.choose(b, d); detail = `depth ${d} · ${r.nodes.toLocaleString()} nodes`; }
     $('s-think').textContent = (performance.now() - t0).toFixed(0) + ' ms';
     $('s-detail').textContent = detail;
@@ -189,7 +194,12 @@
     const get = s.get('last');
     get.onsuccess = () => { if (get.result && get.result.blob && !net) openModel(get.result.blob, get.result.name); };
   });
-  function syncEngine() { $('depth-row').style.display = engine() === 'nn' ? 'none' : ''; showValues(null); }
+  function syncEngine() {
+    const tables = net instanceof A.NTuple;
+    $('depth-row').style.display = engine() === 'nn' && !tables ? 'none' : '';
+    if (engine() === 'nn' && tables) $('depth').value = 'auto';
+    showValues(null);
+  }
 
   // ---------------------------------------------------------------- input
   const KEYS = { ArrowLeft: 0, ArrowRight: 1, ArrowUp: 2, ArrowDown: 3, a: 0, d: 1, w: 2, s: 3 };

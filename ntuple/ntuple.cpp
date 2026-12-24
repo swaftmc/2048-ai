@@ -2,11 +2,14 @@
 //
 //   g++ -O3 -march=native -pthread -std=c++17 ntuple/ntuple.cpp -o ntuple/ntuple
 //   ntuple/ntuple train <games> <weights.bin> [threads] [alpha] [minutes]   # resumes if weights.bin exists
-//   ntuple/ntuple value @test                                        # parity check for web/ntuple.js
+//   ntuple/ntuple value @test [big]                                  # parity check for web/ntuple.js
+//
+// `train ... [minutes] big` selects the strong layout: 8 patterns and a second set of tables for boards
+// holding 16384+. Existing files are recognised by their size.
 //   ntuple/ntuple eval  <weights.bin> <games> [depth] [threads]   # depth 0 = greedy, 1 = expectimax
 //
 // V(afterstate) = sum of lookup-table entries: 4 patterns of 6 cells, read under all 8 board
-// symmetries (shared weights). A board is 16 tile exponents packed into a uint64, cell i in bits 4i.
+// symmetries (shared weights); `big` uses 8 patterns and 2 stages. A board is 16 tile exponents packed into a uint64, cell i in bits 4i.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -92,12 +95,22 @@ static int max_exp(Board b) {
 }
 
 // ---------------------------------------------------------------- network
-constexpr int NPAT = 4, NSYM = 8, LEN = 6;
+constexpr int MAXPAT = 8, NSYM = 8, LEN = 6;
 constexpr size_t TABLE = 1u << (4 * LEN);
-static const int PATTERN[NPAT][LEN] = {
+// small: the classic 4 patterns. big: Matsuzaki's 8 patterns.
+static const int SMALL_PATTERNS[4][LEN] = {
     {0, 1, 2, 3, 4, 5}, {4, 5, 6, 7, 8, 9}, {0, 1, 2, 4, 5, 6}, {4, 5, 6, 8, 9, 10}};
-static int SHIFT[NPAT][NSYM][LEN];
+static const int BIG_PATTERNS[8][LEN] = {
+    {0, 1, 2, 4, 5, 6},  {1, 2, 5, 6, 9, 13},   {0, 1, 2, 3, 4, 5},  {0, 1, 5, 6, 7, 10},
+    {0, 1, 2, 5, 9, 10}, {0, 1, 5, 9, 13, 14},  {0, 1, 5, 8, 9, 13}, {0, 1, 2, 4, 6, 10}};
+static int NPAT = 4, NSTAGE = 1;
+static bool PROMOTE = false;  // while training: an untouched late-stage weight reads its early-stage twin
+static int SHIFT[MAXPAT][NSYM][LEN];
 static std::vector<float> W, E, A;  // weights, accumulated error, accumulated |error|
+
+static size_t stage_size() { return NPAT * TABLE; }
+static size_t n_weights() { return NSTAGE * stage_size(); }
+static void set_layout(bool big) { NPAT = big ? 8 : 4, NSTAGE = big ? 2 : 1; }
 
 static void init_syms() {
   int s = 0;
@@ -113,37 +126,52 @@ static void init_syms() {
         std::memcpy(g, t, sizeof g);
       }
       for (int p = 0; p < NPAT; p++)
-        for (int i = 0; i < LEN; i++) SHIFT[p][s][i] = 4 * g[PATTERN[p][i] / 4][PATTERN[p][i] % 4];
+        for (int i = 0; i < LEN; i++) {
+          int cell = NPAT == 8 ? BIG_PATTERNS[p][i] : SMALL_PATTERNS[p][i];
+          SHIFT[p][s][i] = 4 * g[cell / 4][cell % 4];
+        }
     }
 }
 
-static inline void indices(Board b, uint32_t *idx) {
+static inline int stage_of(Board b) {  // 1 once any tile is 16384 or more (exponent bits 111x)
+  return NSTAGE > 1 && ((b >> 1) & (b >> 2) & (b >> 3) & 0x1111111111111111ULL) ? 1 : 0;
+}
+
+static inline int indices(Board b, uint32_t *idx) {
   int k = 0;
+  size_t base = stage_of(b) * stage_size();
   for (int p = 0; p < NPAT; p++)
     for (int s = 0; s < NSYM; s++) {
       uint32_t x = 0;
       for (int i = 0; i < LEN; i++) x |= (uint32_t)((b >> SHIFT[p][s][i]) & 15) << (4 * i);
-      idx[k++] = (uint32_t)(p * TABLE + x);
+      idx[k++] = (uint32_t)(base + p * TABLE + x);
     }
+  return k;
+}
+
+static inline float weight(uint32_t i) {
+  if (PROMOTE && i >= stage_size() && A[i] == 0) return W[i - stage_size()];
+  return W[i];
 }
 
 static inline float value(Board b) {
-  uint32_t idx[NPAT * NSYM];
-  indices(b, idx);
+  uint32_t idx[MAXPAT * NSYM];
+  int n = indices(b, idx);
   float v = 0;
-  for (int k = 0; k < NPAT * NSYM; k++) v += W[idx[k]];
+  for (int k = 0; k < n; k++) v += weight(idx[k]);
   return v;
 }
 
 // TD update with temporal coherence: each weight's step shrinks as its errors start to disagree in sign.
 static inline float update(Board b, float target, float alpha) {
-  uint32_t idx[NPAT * NSYM];
-  indices(b, idx);
+  uint32_t idx[MAXPAT * NSYM];
+  int n = indices(b, idx);
   float v = 0;
-  for (int k = 0; k < NPAT * NSYM; k++) v += W[idx[k]];
-  float delta = target - v, step = alpha * delta / (NPAT * NSYM), after = 0;
-  for (int k = 0; k < NPAT * NSYM; k++) {
+  for (int k = 0; k < n; k++) v += weight(idx[k]);
+  float delta = target - v, step = alpha * delta / n, after = 0;
+  for (int k = 0; k < n; k++) {
     uint32_t i = idx[k];
+    if (PROMOTE && i >= stage_size() && A[i] == 0) W[i] = W[i - stage_size()];
     float rate = A[i] > 0 ? std::fabs(E[i]) / A[i] : 1.0f;
     W[i] += step * rate;
     E[i] += delta;
@@ -154,7 +182,7 @@ static inline float update(Board b, float target, float alpha) {
 }
 
 // ---------------------------------------------------------------- play
-static float expectimax_value(Board after) {  // average over spawns of the best follow-up
+static float expectimax_value(Board after, int depth) {  // average over spawns of the best follow-up
   float total = 0;
   int n = 0;
   for (int i = 0; i < 16; i++) {
@@ -168,7 +196,7 @@ static float expectimax_value(Board after) {  // average over spawns of the best
         int r;
         Board a = do_move(s, d, r);
         if (a == s) continue;
-        float q = r + value(a);
+        float q = r + (depth > 1 ? expectimax_value(a, depth - 1) : value(a));
         if (!any || q > best) best = q, any = true;
       }
       total += (tile == 1 ? 0.9f : 0.1f) * (any ? best : 0.0f);
@@ -184,7 +212,7 @@ static bool choose(Board b, int depth, Board &best_after, int &best_reward) {
     int r;
     Board a = do_move(b, d, r);
     if (a == b) continue;
-    float q = r + (depth ? expectimax_value(a) : value(a));
+    float q = r + (depth ? expectimax_value(a, depth) : value(a));
     if (!any || q > best) best = q, best_after = a, best_reward = r, any = true;
   }
   return any;
@@ -211,17 +239,29 @@ struct Stats {
   void reset() { games = 0, score = top = moves = 0, std::memset(reach, 0, sizeof reach); }
 };
 
-static bool load(const std::string &path, bool with_tc) {
+// Picks the layout from the size: small (weights, or weights+coherence) or big (weights+coherence).
+static bool detect(const std::string &path) {
   FILE *f = std::fopen(path.c_str(), "rb");
   if (!f) return false;
-  bool ok = std::fread(W.data(), sizeof(float), W.size(), f) == W.size();
-  if (ok && with_tc) {  // coherence accumulators, if present
+  std::fseek(f, 0, SEEK_END);
+  size_t floats = (size_t)std::ftell(f) / sizeof(float);
+  std::fclose(f);
+  if (floats == 4 * TABLE || floats == 12 * TABLE) set_layout(false);
+  else if (floats == 48 * TABLE) set_layout(true);
+  else { std::fprintf(stderr, "%s is not an n-tuple weights file\n", path.c_str()); std::exit(1); }
+  return true;
+}
+
+static void load(const std::string &path, bool with_tc) {
+  FILE *f = std::fopen(path.c_str(), "rb");
+  if (!f) { std::fprintf(stderr, "cannot read %s\n", path.c_str()); std::exit(1); }
+  if (std::fread(W.data(), sizeof(float), W.size(), f) != W.size()) { std::fprintf(stderr, "short file\n"); std::exit(1); }
+  if (with_tc) {  // coherence accumulators, if present
     std::vector<float> *v[2] = {&E, &A};
     for (auto *x : v)
       if (std::fread(x->data(), sizeof(float), x->size(), f) != x->size()) break;
   }
   std::fclose(f);
-  return ok;
 }
 
 static void save(const std::string &path) {
@@ -240,9 +280,16 @@ int main(int argc, char **argv) {
     return 2;
   }
   init_rows();
-  init_syms();
-  W.assign(NPAT * TABLE, 0);
   std::string mode = argv[1];
+  if (mode == "value") set_layout(argc > 3 && std::string(argv[3]) == "big");
+  if (mode == "train") {
+    if (argc < 4) return 2;
+    set_layout(argc > 7 && std::string(argv[7]) == "big");
+    detect(argv[3]);  // an existing checkpoint decides
+  }
+  if (mode == "eval" && !detect(argv[2])) { std::fprintf(stderr, "cannot read %s\n", argv[2]); return 1; }
+  init_syms();
+  W.assign(n_weights(), 0);
   if (mode == "value") {  // boards (decimal uint64) on stdin -> V, with fixed pseudo-random weights
     for (size_t i = 0; i < W.size(); i++) W[i] = (float)(int)((uint32_t)(i * 2654435761u) % 201u) - 100.0f;
     unsigned long long b;
@@ -262,7 +309,13 @@ int main(int argc, char **argv) {
     double limit = argc > 6 ? std::atof(argv[6]) : 0;  // wall-clock budget, 0 = none
     double saved_at = 0;
     E.assign(W.size(), 0), A.assign(W.size(), 0);
-    if (load(path, true)) std::printf("resumed from %s\n", path.c_str());
+    PROMOTE = NSTAGE > 1;
+    if (FILE *f = std::fopen(path.c_str(), "rb")) {
+      std::fclose(f);
+      load(path, true);
+      std::printf("resumed from %s\n", path.c_str());
+    }
+    std::printf("%d patterns, %d stage(s), %zu weights\n", NPAT, NSTAGE, W.size());
     std::atomic<long> next{0};
     Stats st;
     std::mutex io;
@@ -291,7 +344,7 @@ int main(int argc, char **argv) {
           std::printf("[%6.1fm] games %8ld | %s\n", minutes(), n, st.line().c_str());
           std::fflush(stdout);
           st.reset();
-          if (minutes() - saved_at > 10) save(path), saved_at = minutes();  // survive a killed session
+          if (minutes() - saved_at > (NSTAGE > 1 ? 30 : 10)) save(path), saved_at = minutes();  // survive a killed session
         }
       }
     };
@@ -305,7 +358,15 @@ int main(int argc, char **argv) {
     long total = std::atol(argv[3]);
     int depth = argc > 4 ? std::atoi(argv[4]) : 0;
     int threads = argc > 5 ? std::atoi(argv[5]) : (int)hw;
-    if (!load(path, false)) { std::fprintf(stderr, "cannot read %s\n", path.c_str()); return 1; }
+    if (NSTAGE > 1) {  // fill late-stage weights that training never touched
+      E.assign(W.size(), 0), A.assign(W.size(), 0);
+      load(path, true);
+      for (size_t i = stage_size(); i < W.size(); i++)
+        if (A[i] == 0) W[i] = W[i - stage_size()];
+      std::vector<float>().swap(E), std::vector<float>().swap(A);
+    } else {
+      load(path, false);
+    }
     std::atomic<long> next{0};
     Stats st;
     auto worker = [&](int id) {

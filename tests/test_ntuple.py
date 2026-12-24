@@ -58,3 +58,17 @@ def test_torch_teacher_matches_cpp(tmp_path):
     cpp = subprocess.run([str(exe), "value", "@test"], input=ints, capture_output=True, text=True, check=True)
     got = NTupleTeacher(w).value(torch.tensor(boards)).tolist()
     assert got == [float(x) for x in cpp.stdout.split()]
+
+
+def test_big_layout_cpp_and_js_agree(tmp_path):
+    exe = tmp_path / "ntuple"
+    subprocess.run(["g++", "-O2", "-pthread", "-std=c++17", "ntuple/ntuple.cpp", "-o", str(exe)], check=True)
+    rnd = random.Random(2)
+    boards = [[rnd.randint(0, 15) if rnd.random() < 0.6 else 0 for _ in range(16)] for _ in range(30)]
+    boards += [[rnd.randint(0, 13) for _ in range(16)] for _ in range(30)]  # early stage
+    ints = "\n".join(str(sum(v << (4 * i) for i, v in enumerate(b))) for b in boards)
+    cpp = subprocess.run([str(exe), "value", "@test", "big"], input=ints, capture_output=True, text=True, check=True)
+    js = JS.replace("4 * 2 ** 24", "16 * 2 ** 24").replace("scale: 1 }", "scale: 1, patterns: 8, stages: 2 }")
+    js = js.replace("net.choose(Uint8Array.from(b)).move", "0")
+    out = subprocess.run(["node", "-e", js, json.dumps(boards)], capture_output=True, text=True, check=True)
+    assert [r[0] for r in json.loads(out.stdout)] == [float(x) for x in cpp.stdout.split()]

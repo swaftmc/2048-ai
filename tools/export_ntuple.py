@@ -6,27 +6,43 @@ Format (gzip): one JSON header line, padded to an even length, then int16 little
 """
 import gzip
 import json
+import os
 import sys
 
 import numpy as np
 
-N_WEIGHTS = 4 * 16**6
+TABLE = 16**6
+N_WEIGHTS = 4 * TABLE  # small layout: 4 patterns, 1 stage
+BIG = 16 * TABLE  # big layout: 8 patterns, 2 stages (checkpoint also holds E and A)
 
 
-def pack(weights: np.ndarray, meta: dict) -> bytes:
+def pack(weights: np.ndarray, meta: dict, patterns: int = 4, stages: int = 1) -> bytes:
     scale = max(1.0, float(np.abs(weights).max()) / 32000.0)
-    q = np.round(weights / scale).astype("<i2")
-    head = json.dumps({"format": "2048-ntuple", "scale": scale, "meta": meta})
+    q = np.round(weights / np.float32(scale)).astype("<i2")
+    head = json.dumps({"format": "2048-ntuple", "scale": scale, "patterns": patterns, "stages": stages, "meta": meta})
     if len(head) % 2 == 0:
         head += " "
     return gzip.compress(head.encode() + b"\n" + q.tobytes(), 6)
 
 
+def read(src: str) -> tuple[np.ndarray, int, int]:
+    """-> (weights, patterns, stages), recognised by file size."""
+    floats = os.path.getsize(src) // 4
+    if floats in (N_WEIGHTS, 3 * N_WEIGHTS):
+        return np.fromfile(src, dtype="<f4", count=N_WEIGHTS), 4, 1  # learning-rate state dropped
+    assert floats == 3 * BIG, f"{src} is not an n-tuple checkpoint"
+    w = np.fromfile(src, dtype="<f4", count=BIG)
+    seen = np.fromfile(src, dtype="<f4", count=BIG // 2, offset=(2 * BIG + BIG // 2) * 4)  # late-stage A
+    late = w[BIG // 2:]
+    untouched = seen == 0
+    late[untouched] = w[: BIG // 2][untouched]  # never trained: use the early-stage weight
+    return w, 8, 2
+
+
 def main(src: str, dst: str, meta_json: str | None = None):
-    w = np.fromfile(src, dtype="<f4", count=N_WEIGHTS)  # the learning-rate state after it is dropped
-    assert w.size == N_WEIGHTS, f"{src} is too short to be an n-tuple checkpoint"
+    w, patterns, stages = read(src)
     meta = json.loads(open(meta_json).read()) if meta_json else {}
-    data = pack(w, meta)
+    data = pack(w, meta, patterns, stages)
     with open(dst, "wb") as f:
         f.write(data)
     print(f"wrote {dst} ({len(data) / 2**20:.1f} MB)")
