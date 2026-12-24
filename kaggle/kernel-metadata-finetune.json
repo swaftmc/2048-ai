@@ -1,0 +1,15 @@
+{
+  "id": "KAGGLE_USERNAME/2048-ai-finetune",
+  "title": "2048 AI finetune",
+  "code_file": "train.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [
+    "KAGGLE_USERNAME/2048-ai-distill"
+  ]
+}

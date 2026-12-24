@@ -5,11 +5,13 @@
 #   powershell -ExecutionPolicy Bypass -File tools\kaggle_push.ps1
 #
 # Default (distill): neural net taught by the n-tuple network, ~10 h on a GPU.
+# -Model finetune: improve the net from a finished distill run (~2.5 h on a GPU).
 # -Model ntuple: the n-tuple network alone (CPU, no GPU quota).  -Model net: TD from scratch on a GPU.
-param([ValidateSet("distill", "ntuple", "net")][string]$Model = "distill")
+param([ValidateSet("distill", "ntuple", "net", "finetune")][string]$Model = "distill")
 $ErrorActionPreference = "Stop"
 
 if ($Model -eq "distill") { $notebook = "kaggle_distill.ipynb"; $metaFile = "kernel-metadata-distill.json"; $slug = "2048-ai-distill" }
+elseif ($Model -eq "finetune") { $notebook = "kaggle_finetune.ipynb"; $metaFile = "kernel-metadata-finetune.json"; $slug = "2048-ai-finetune" }
 elseif ($Model -eq "net") { $notebook = "kaggle_train.ipynb"; $metaFile = "kernel-metadata.json"; $slug = "2048-ai-train" }
 else { $notebook = "kaggle_ntuple.ipynb"; $metaFile = "kernel-metadata-ntuple.json"; $slug = "2048-ai-ntuple" }
 

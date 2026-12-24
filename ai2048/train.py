@@ -347,7 +347,7 @@ def main(argv=None):
     ap.add_argument("--debug", action="store_true", help="extra diagnostics in the log")
     ap.add_argument("--init", default=None, help="model.json to fine-tune (sets the net size and reward scale)")
     ap.add_argument("--warmup-steps", type=int, default=None,
-                    help="moves to play before training (default 3000 with --init, else 0)")
+                    help="moves to play before training (default 20000 with --init, else 0)")
     ap.add_argument("--no-amp", action="store_true")
     ap.add_argument("--no-resume", action="store_true")
     ap.add_argument("--seed", type=int, default=0)
@@ -367,7 +367,7 @@ def main(argv=None):
         init_net, cfg.reward_scale, _ = load_json(a.init)
         cfg.net = init_net.cfg
     # A trained net that only sees openings at first forgets how to play the rest of the game.
-    cfg.warmup_steps = a.warmup_steps if a.warmup_steps is not None else (3000 if a.init else 0)
+    cfg.warmup_steps = a.warmup_steps if a.warmup_steps is not None else (20_000 if a.init else 0)
     train(cfg, a.out, resume=not a.no_resume, device=a.device, init=a.init)
 
 
