@@ -8,3 +8,4 @@ node_modules/
 ntuple/ntuple
 *.bin
 *.gz
+out/
