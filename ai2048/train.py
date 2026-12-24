@@ -41,6 +41,7 @@ class TrainConfig:
     updates_per_step: int = 1  # gradient steps per env step (replay ratio)
     buffer: int = 1 << 20  # replay capacity, in transitions
     warmup: int = 20_000  # transitions to collect before training starts
+    warmup_steps: int = 0  # ...and env steps: games all start together, so early samples are all openings
     lr: float = 5e-4
     lr_final: float = 2e-5
     lr_warmup_updates: int = 500
@@ -238,7 +239,8 @@ def train(cfg: TrainConfig, out_dir: str, resume: bool = True, device: str | Non
             t_b = time.time()
 
         # ---- 2. gradient steps
-        if buf.size >= cfg.warmup:
+        ready = buf.size >= cfg.warmup and st["env_steps"] >= cfg.warmup_steps
+        if ready:
             for _ in range(cfg.updates_per_step):
                 p, ret, nx, disc = buf.sample(cfg.batch, gen)
                 sid = torch.randint(0, 8, (cfg.batch,), device=dev, generator=gen)
@@ -268,7 +270,7 @@ def train(cfg: TrainConfig, out_dir: str, resume: bool = True, device: str | Non
                     lv = loss.item()
                     loss_ema = lv if loss_ema is None else 0.98 * loss_ema + 0.02 * lv
 
-        if cfg.debug and buf.size >= cfg.warmup:
+        if cfg.debug and ready:
             if dev.type == "cuda":
                 torch.cuda.synchronize()
             dbg["t_train"] += time.time() - t_b
@@ -344,6 +346,8 @@ def main(argv=None):
     ap.add_argument("--final-eval-games", type=int, default=1000)
     ap.add_argument("--debug", action="store_true", help="extra diagnostics in the log")
     ap.add_argument("--init", default=None, help="model.json to fine-tune (sets the net size and reward scale)")
+    ap.add_argument("--warmup-steps", type=int, default=None,
+                    help="moves to play before training (default 3000 with --init, else 0)")
     ap.add_argument("--no-amp", action="store_true")
     ap.add_argument("--no-resume", action="store_true")
     ap.add_argument("--seed", type=int, default=0)
@@ -362,6 +366,8 @@ def main(argv=None):
     if a.init:
         init_net, cfg.reward_scale, _ = load_json(a.init)
         cfg.net = init_net.cfg
+    # A trained net that only sees openings at first forgets how to play the rest of the game.
+    cfg.warmup_steps = a.warmup_steps if a.warmup_steps is not None else (3000 if a.init else 0)
     train(cfg, a.out, resume=not a.no_resume, device=a.device, init=a.init)
 
 
