@@ -698,9 +698,9 @@ kbd { background: var(--cell); border-radius: 3px; padding: 0 5px; font-size: 12
     const b = boardOf(), t0 = performance.now();
     let r, detail;
     if (engine() === 'nn' && net instanceof A.NTuple) {
-      // search one spawn ahead, two when the board is nearly full (or as picked, capped at 2)
-      const v = $('depth').value;
-      const d = v === 'auto' ? (A.emptyCells(b).length <= 3 ? 2 : 1) : Math.min(+v, 2);
+      // search deeper the fuller the board is: that is where games are lost (or as picked, capped at 3)
+      const v = $('depth').value, empty = A.emptyCells(b).length;
+      const d = v === 'auto' ? (empty <= 2 ? 3 : empty <= 7 ? 2 : 1) : Math.min(+v, 3);
       r = net.choose(b, d); detail = `trained model · depth ${d}`;
     } else if (engine() === 'nn' && net) { r = net.choose(b); detail = 'trained model'; }
     else { const d = depthFor(b); r = A.search.choose(b, d); detail = `depth ${d} · ${r.nodes.toLocaleString()} nodes`; }
