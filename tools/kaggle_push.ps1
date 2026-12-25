@@ -6,12 +6,14 @@
 #
 # Default (distill): neural net taught by the n-tuple network, ~10 h on a GPU.
 # -Model finetune: improve the net from a finished distill run (~2.5 h on a GPU).
+# -Model 32k: train the finished ntuple run further, aimed at the 32768 tile (CPU, ~11 h).
 # -Model ntuple: the n-tuple network alone (CPU, no GPU quota).  -Model net: TD from scratch on a GPU.
-param([ValidateSet("distill", "ntuple", "net", "finetune")][string]$Model = "distill")
+param([ValidateSet("distill", "ntuple", "net", "finetune", "32k")][string]$Model = "distill")
 $ErrorActionPreference = "Stop"
 
 if ($Model -eq "distill") { $notebook = "kaggle_distill.ipynb"; $metaFile = "kernel-metadata-distill.json"; $slug = "2048-ai-distill" }
 elseif ($Model -eq "finetune") { $notebook = "kaggle_finetune.ipynb"; $metaFile = "kernel-metadata-finetune.json"; $slug = "2048-ai-finetune" }
+elseif ($Model -eq "32k") { $notebook = "kaggle_32k.ipynb"; $metaFile = "kernel-metadata-32k.json"; $slug = "2048-ai-32k" }
 elseif ($Model -eq "net") { $notebook = "kaggle_train.ipynb"; $metaFile = "kernel-metadata.json"; $slug = "2048-ai-train" }
 else { $notebook = "kaggle_ntuple.ipynb"; $metaFile = "kernel-metadata-ntuple.json"; $slug = "2048-ai-ntuple" }
 
@@ -35,7 +37,7 @@ try {
     # WriteAllText writes UTF-8 without a BOM, which the Kaggle CLI requires
     [IO.File]::WriteAllText((Join-Path $dir "kernel-metadata.json"), $meta)
 
-    if ($Model -eq "ntuple") { kaggle kernels push -p $dir }
+    if ($Model -eq "ntuple" -or $Model -eq "32k") { kaggle kernels push -p $dir }
     else { kaggle kernels push -p $dir --accelerator NvidiaTeslaT4 }
     if ($LASTEXITCODE -ne 0) { throw "kaggle kernels push failed (exit $LASTEXITCODE)" }
 

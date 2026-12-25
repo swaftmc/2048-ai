@@ -72,3 +72,22 @@ def test_big_layout_cpp_and_js_agree(tmp_path):
     js = js.replace("net.choose(Uint8Array.from(b)).move", "0")
     out = subprocess.run(["node", "-e", js, json.dumps(boards)], capture_output=True, text=True, check=True)
     assert [r[0] for r in json.loads(out.stdout)] == [float(x) for x in cpp.stdout.split()]
+
+
+def test_downgrade_cpp_and_js_agree_and_keep_legal_moves(tmp_path):
+    exe = tmp_path / "ntuple"
+    subprocess.run(["g++", "-O2", "-pthread", "-std=c++17", "ntuple/ntuple.cpp", "-o", str(exe)], check=True)
+    rnd = random.Random(3)
+    boards = [[rnd.choice([0, 1, 2, 3, 7, 9, 11, 12, 13, 14, 15]) for _ in range(16)] for _ in range(200)]
+    boards.append([14, 13, 12, 11, 10, 9, 8, 6] + [0] * 8)  # 7 is missing: everything above it drops by one
+    ints = "\n".join(str(sum(v << (4 * i) for i, v in enumerate(b))) for b in boards)
+    out = subprocess.run([str(exe), "downgrade", "@test", "14"], input=ints, capture_output=True, text=True, check=True)
+    cpp = [[int(x) >> (4 * i) & 15 for i in range(16)] for x in out.stdout.split()]
+    js = """require('./web/game.js'); require('./web/ntuple.js'); const A = globalThis.AI2048;
+    const legal = (b) => A.afterstates(Uint8Array.from(b)).legal.join();
+    console.log(JSON.stringify(JSON.parse(process.argv[1]).map((b) => {
+      const d = [...A.downgrade(b, 14)]; return [d, legal(b) === legal(d)]; })));"""
+    got = json.loads(subprocess.run(["node", "-e", js, json.dumps(boards)], capture_output=True, text=True, check=True).stdout)
+    assert [g[0] for g in got] == cpp
+    assert all(g[1] for g in got)
+    assert cpp[-1][:8] == [13, 12, 11, 10, 9, 8, 7, 6]

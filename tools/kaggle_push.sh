@@ -4,6 +4,7 @@
 #   tools/kaggle_push.sh          # neural net taught by the n-tuple network (GPU, ~10 h)
 #   tools/kaggle_push.sh ntuple   # n-tuple network alone (CPU, no GPU quota)
 #   tools/kaggle_push.sh finetune # improve the net from a finished distill run (GPU, ~2.5 h)
+#   tools/kaggle_push.sh 32k      # train the ntuple run further, aimed at 32768 (CPU, ~11 h)
 #   tools/kaggle_push.sh net      # TD from scratch on a GPU
 #   kaggle kernels status <you>/2048-ai-train
 #   kaggle kernels output <you>/2048-ai-train -p out/   # log + model.json
@@ -12,6 +13,8 @@ if [ "${1:-distill}" = distill ]; then
     notebook=kaggle_distill.ipynb meta=kernel-metadata-distill.json slug=2048-ai-distill gpu="--accelerator NvidiaTeslaT4"
 elif [ "$1" = finetune ]; then
     notebook=kaggle_finetune.ipynb meta=kernel-metadata-finetune.json slug=2048-ai-finetune gpu="--accelerator NvidiaTeslaT4"
+elif [ "$1" = 32k ]; then
+    notebook=kaggle_32k.ipynb meta=kernel-metadata-32k.json slug=2048-ai-32k gpu=""
 elif [ "$1" = net ]; then
     notebook=kaggle_train.ipynb meta=kernel-metadata.json slug=2048-ai-train gpu="--accelerator NvidiaTeslaT4"
 else

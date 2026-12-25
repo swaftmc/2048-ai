@@ -24,6 +24,20 @@
     return out;
   }
 
+  /** Twin of downgrade() in ntuple.cpp: halve the tiles above the largest missing one. */
+  function downgrade(board, limit) {
+    const b = Uint8Array.from(board);
+    while (limit > 0) {
+      const max = Math.max(...b);
+      if (max < limit) break;
+      let gap = max - 1;
+      while (gap > 0 && b.includes(gap)) gap--;
+      if (gap === 0) break;
+      for (let i = 0; i < 16; i++) if (b[i] > gap) b[i]--;
+    }
+    return b;
+  }
+
   class NTuple {
     constructor(header, weights) {
       if (header.format !== '2048-ntuple') throw new Error('not a 2048 n-tuple file');
@@ -75,6 +89,7 @@
     }
 
     choose(board, depth = 1) {
+      board = downgrade(board, this.meta.downgrade || 0); // same legal moves, more familiar tiles
       const values = [-Infinity, -Infinity, -Infinity, -Infinity];
       let move = -1, best = -Infinity;
       for (let d = 0; d < 4; d++) {
@@ -88,5 +103,5 @@
     }
   }
 
-  A.NTuple = NTuple;
+  A.NTuple = NTuple; A.downgrade = downgrade;
 })(typeof globalThis !== 'undefined' ? globalThis : window);

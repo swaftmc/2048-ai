@@ -4,6 +4,7 @@
     python tools/build_web.py runs/a/model.json     # ...with that model bundled
 """
 import argparse
+import hashlib
 import re
 import sys
 from pathlib import Path
@@ -23,6 +24,8 @@ def build(model: str | None, out: str) -> Path:
         parts.append(f"<script>\n{(web / name).read_text()}\n</script>")
     scripts = "\n".join(parts)
     html = re.sub(r"<!--SCRIPTS-->.*?<!--/SCRIPTS-->", lambda m: scripts, html, flags=re.S)
+    tag = hashlib.sha256(html.encode()).hexdigest()[:6]  # shown on the page: tells an old copy from a new one
+    html = html.replace("<!--BUILD-->", f"Page build {tag}.")
     dest = Path(out) if Path(out).is_absolute() else ROOT / out
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(html)

@@ -117,6 +117,7 @@ kbd { background: var(--cell); border-radius: 3px; padding: 0 5px; font-size: 12
     <div class="panel">
       <h2>Neural net</h2>
       <p class="muted" id="model-info">No model loaded. Press the button (or drop the file on this page) and pick <code>ntuple_model.bin.gz</code> (strongest) or a <code>model.json</code> from training.</p>
+      <p class="muted" id="build">Page build 0ae22b.</p>
       <button id="load">Load trained model</button>
       <input type="file" id="file" accept=".json,.gz" hidden>
     </div>
@@ -524,6 +525,20 @@ kbd { background: var(--cell); border-radius: 3px; padding: 0 5px; font-size: 12
     return out;
   }
 
+  /** Twin of downgrade() in ntuple.cpp: halve the tiles above the largest missing one. */
+  function downgrade(board, limit) {
+    const b = Uint8Array.from(board);
+    while (limit > 0) {
+      const max = Math.max(...b);
+      if (max < limit) break;
+      let gap = max - 1;
+      while (gap > 0 && b.includes(gap)) gap--;
+      if (gap === 0) break;
+      for (let i = 0; i < 16; i++) if (b[i] > gap) b[i]--;
+    }
+    return b;
+  }
+
   class NTuple {
     constructor(header, weights) {
       if (header.format !== '2048-ntuple') throw new Error('not a 2048 n-tuple file');
@@ -575,6 +590,7 @@ kbd { background: var(--cell); border-radius: 3px; padding: 0 5px; font-size: 12
     }
 
     choose(board, depth = 1) {
+      board = downgrade(board, this.meta.downgrade || 0); // same legal moves, more familiar tiles
       const values = [-Infinity, -Infinity, -Infinity, -Infinity];
       let move = -1, best = -Infinity;
       for (let d = 0; d < 4; d++) {
@@ -588,7 +604,7 @@ kbd { background: var(--cell); border-radius: 3px; padding: 0 5px; font-size: 12
     }
   }
 
-  A.NTuple = NTuple;
+  A.NTuple = NTuple; A.downgrade = downgrade;
 })(typeof globalThis !== 'undefined' ? globalThis : window);
 
 </script>

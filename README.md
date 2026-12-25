@@ -27,7 +27,9 @@ far stronger here: a sandbox run on 4 CPU cores reached mean score ~116k and 204
 within 2 minutes (training-game statistics, no look-ahead).
 
 The notebook trains the stronger layout (`train ... big`: 8 patterns, a second set of tables for boards
-holding 16384+, ~270 MB in the browser); its strength has not been measured yet.
+holding 16384+, ~270 MB in the browser); after 9.5 h it averaged 275,820
+without search (1,000 games) and 324,270 with one step of search (100 games, 16384 in 88%), but never
+reached 32768. `kaggle_push -Model 32k` trains that run further with endgame practice and tests tile downgrading.
 
 Train it on Kaggle (`notebooks/kaggle_ntuple.ipynb`, CPU) with `tools\kaggle_push.ps1`, download the
 output, then load `ntuple_model.bin.gz` in the page.

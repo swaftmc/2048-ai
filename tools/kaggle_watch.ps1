@@ -3,7 +3,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\kaggle_watch.ps1
 param(
     [string]$User = "tswaft123",
-    [string[]]$Kernels = @("2048-ai-finetune", "2048-ai-ntuple"),
+    [string[]]$Kernels = @("2048-ai-32k"),
     [int]$Minutes = 15
 )
 $pending = [System.Collections.ArrayList]@($Kernels)

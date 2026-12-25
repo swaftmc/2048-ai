@@ -6,7 +6,12 @@
 //
 // `train ... [minutes] big` selects the strong layout: 8 patterns and a second set of tables for boards
 // holding 16384+. Existing files are recognised by their size.
-//   ntuple/ntuple eval  <weights.bin> <games> [depth] [threads]   # depth 0 = greedy, 1 = expectimax
+//   ntuple/ntuple eval  <weights.bin> <games> [depth] [threads] [downgrade] [minutes]
+//        depth 0 = greedy, 1+ = expectimax, -1 = like the web page (1 to 3, deeper on crowded boards)
+//        downgrade: see downgrade() below, 0 = off
+//
+// `train ... <minutes> big <late>` (late = a tile exponent, e.g. 14) also practises the endgame: most
+// games start from saved positions between tile 2^late and a little past 2^(late+1).
 //
 // V(afterstate) = sum of lookup-table entries: 4 patterns of 6 cells, read under all 8 board
 // symmetries (shared weights); `big` uses 8 patterns and 2 stages. A board is 16 tile exponents packed into a uint64, cell i in bits 4i.
@@ -92,6 +97,68 @@ static int max_exp(Board b) {
   int m = 0;
   for (int i = 0; i < 16; i++) m = std::max(m, (int)((b >> (4 * i)) & 15));
   return m;
+}
+
+// Tile downgrading: while the biggest tile is 2^limit or more, halve every tile above the largest
+// missing one. Equal tiles stay equal and different ones different, so the legal moves are the same,
+// but the network sees a kind of board it has met far more often.
+static Board downgrade(Board b, int limit) {
+  while (limit > 0) {
+    int m = max_exp(b), gap = m - 1;
+    if (m < limit) break;
+    unsigned seen = 0;
+    for (int i = 0; i < 16; i++) seen |= 1u << ((b >> (4 * i)) & 15);
+    while (gap > 0 && (seen >> gap & 1)) gap--;
+    if (gap == 0) break;
+    for (int i = 0; i < 16; i++)
+      if ((int)((b >> (4 * i)) & 15) > gap) b -= (Board)1 << (4 * i);
+  }
+  return b;
+}
+
+static int count_empty(Board b) {
+  int n = 0;
+  for (int i = 0; i < 16; i++) n += !((b >> (4 * i)) & 15);
+  return n;
+}
+
+// Saved positions for endgame practice, one ring per milestone. The sum of all tiles only ever grows,
+// so "sum reached 1.75 x 16384" marks how close a game is to the next big tile.
+struct Practice {
+  static constexpr int N = 9;
+  static constexpr size_t CAP = 20000;
+  const double at[N] = {1, 1.25, 1.5, 1.75, 1.875, 1.9375, 2, 2.5, 3};
+  double unit = 0;  // 2^late, 0 = practice off
+  std::mutex m;
+  std::vector<Board> ring[N];
+  size_t pos[N] = {0};
+  int next_after(double sum) const {
+    int k = 0;
+    while (k < N && sum >= at[k] * unit) k++;
+    return k;
+  }
+  void put(int k, Board b) {
+    std::lock_guard<std::mutex> g(m);
+    if (ring[k].size() < CAP) ring[k].push_back(b);
+    else ring[k][pos[k]++ % CAP] = b;
+  }
+  bool get(std::mt19937_64 &rng, Board &b) {
+    std::lock_guard<std::mutex> g(m);
+    int ok[N], n = 0;
+    for (int k = 0; k < N; k++)
+      if (ring[k].size() >= 20) ok[n++] = k;
+    if (!n) return false;
+    auto &r = ring[ok[rng() % n]];
+    b = r[rng() % r.size()];
+    return true;
+  }
+};
+
+static double tile_sum(Board b) {
+  double s = 0;
+  for (int i = 0; i < 16; i++)
+    if (int e = (b >> (4 * i)) & 15) s += 1 << e;
+  return s;
 }
 
 // ---------------------------------------------------------------- network
@@ -205,7 +272,9 @@ static float expectimax_value(Board after, int depth) {  // average over spawns 
   return n ? total / n : value(after);
 }
 
-static bool choose(Board b, int depth, Board &best_after, int &best_reward) {
+// Picks the move for b. `real` is the actual board when b is its downgraded twin.
+static bool choose(Board b, int depth, Board &best_after, int &best_reward, Board real = 0) {
+  int best_d = 0;
   float best = 0;
   bool any = false;
   for (int d = 0; d < 4; d++) {
@@ -213,8 +282,9 @@ static bool choose(Board b, int depth, Board &best_after, int &best_reward) {
     Board a = do_move(b, d, r);
     if (a == b) continue;
     float q = r + (depth ? expectimax_value(a, depth) : value(a));
-    if (!any || q > best) best = q, best_after = a, best_reward = r, any = true;
+    if (!any || q > best) best = q, best_after = a, best_reward = r, best_d = d, any = true;
   }
+  if (any && real && real != b) best_after = do_move(real, best_d, best_reward);
   return any;
 }
 
@@ -231,7 +301,7 @@ struct Stats {
   std::string line() {
     char buf[300];
     double n = std::max(games, 1L);
-    std::snprintf(buf, sizeof buf, "mean %.0f max %.0f | 2048 %.1f%% 4096 %.1f%% 8192 %.1f%% 16384 %.1f%% 32768 %.1f%%",
+    std::snprintf(buf, sizeof buf, "mean %.0f max %.0f | 2048 %.1f%% 4096 %.1f%% 8192 %.1f%% 16384 %.1f%% 32768 %.2f%%",
                   score / n, top, 100 * reach[11] / n, 100 * reach[12] / n, 100 * reach[13] / n,
                   100 * reach[14] / n, 100 * reach[15] / n);
     return buf;
@@ -296,6 +366,11 @@ int main(int argc, char **argv) {
     while (std::scanf("%llu", &b) == 1) std::printf("%.0f\n", value((Board)b));
     return 0;
   }
+  if (mode == "downgrade") {  // parity check for web/ntuple.js: downgrade @test <limit>, boards on stdin
+    unsigned long long b;
+    while (std::scanf("%llu", &b) == 1) std::printf("%llu\n", (unsigned long long)downgrade((Board)b, std::atoi(argv[3])));
+    return 0;
+  }
   if (argc < 4) return 2;
   auto start = std::chrono::steady_clock::now();
   auto minutes = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() / 60; };
@@ -316,8 +391,18 @@ int main(int argc, char **argv) {
       std::printf("resumed from %s\n", path.c_str());
     }
     std::printf("%d patterns, %d stage(s), %zu weights\n", NPAT, NSTAGE, W.size());
+    int late = argc > 8 ? std::atoi(argv[8]) : 0;
+    Practice practice;
+    if (late > 0) {
+      practice.unit = 1 << late;
+      // Long training has frozen the late tables' learning rates. Shrinking both accumulators keeps
+      // each rate where it is but lets new evidence move it again.
+      if (NSTAGE > 1)
+        for (size_t i = stage_size(); i < W.size(); i++) E[i] *= 0.01f, A[i] *= 0.01f;
+      std::printf("endgame practice from tile %d on\n", 1 << late);
+    }
     std::atomic<long> next{0};
-    Stats st;
+    Stats st, pst;  // full games, practice games that started below the target tile
     std::mutex io;
     long every = std::max(1L, std::min(5000L, total / 20));
     std::atomic<long> done{0};
@@ -325,23 +410,35 @@ int main(int argc, char **argv) {
       std::mt19937_64 rng(std::random_device{}() + id);
       std::vector<std::pair<Board, int>> path_;  // (afterstate, reward of the move that made it)
       while (next.fetch_add(1) < total && !(limit > 0 && minutes() >= limit)) {
-        Board b = spawn(spawn(0, rng), rng), a;
+        Board b, a;
         int r;
-        double score = 0;
+        bool drill = practice.unit > 0 && rng() % 10 < 7 && practice.get(rng, b);
+        if (!drill) b = spawn(spawn(0, rng), rng);
+        bool counts = !drill || max_exp(b) <= late;
+        double score = 0, sum = tile_sum(b);
+        int mark = practice.unit > 0 ? practice.next_after(sum) : Practice::N;
         path_.clear();
         while (choose(b, 0, a, r)) {
           path_.push_back({a, r});
           score += r;
           b = spawn(a, rng);
+          sum += (b ^ a) & 0x1111111111111111ULL ? 2 : 4;
+          if (mark < Practice::N && sum >= practice.at[mark] * practice.unit) practice.put(mark++, b);
         }
         float target = 0;  // learn backwards: the end of the game informs the whole game at once
         for (size_t t = path_.size(); t-- > 0;) target = path_[t].second + update(path_[t].first, target, alpha);
-        st.add(score, max_exp(b), (long)path_.size());
+        if (counts) (drill ? pst : st).add(score, max_exp(b), (long)path_.size());
         long n = ++done;
         if (n % every == 0) {
           std::lock_guard<std::mutex> g(io);
           std::lock_guard<std::mutex> g2(st.m);
           std::printf("[%6.1fm] games %8ld | %s\n", minutes(), n, st.line().c_str());
+          if (late > 0) {
+            std::lock_guard<std::mutex> g3(pst.m);
+            std::printf("          practice: %ld games, %.2f%% made the %d tile\n", pst.games,
+                        100.0 * pst.reach[late + 1] / std::max(pst.games, 1L), 1 << (late + 1));
+            pst.reset();
+          }
           std::fflush(stdout);
           st.reset();
           if (minutes() - saved_at > (NSTAGE > 1 ? 30 : 10)) save(path), saved_at = minutes();  // survive a killed session
@@ -357,7 +454,9 @@ int main(int argc, char **argv) {
     std::string path = argv[2];
     long total = std::atol(argv[3]);
     int depth = argc > 4 ? std::atoi(argv[4]) : 0;
-    int threads = argc > 5 ? std::atoi(argv[5]) : (int)hw;
+    int threads = argc > 5 && std::atoi(argv[5]) > 0 ? std::atoi(argv[5]) : (int)hw;
+    int limit = argc > 6 ? std::atoi(argv[6]) : 0;
+    double budget = argc > 7 ? std::atof(argv[7]) : 0;  // no new games after this many minutes
     if (NSTAGE > 1) {  // fill late-stage weights that training never touched
       E.assign(W.size(), 0), A.assign(W.size(), 0);
       load(path, true);
@@ -371,19 +470,24 @@ int main(int argc, char **argv) {
     Stats st;
     auto worker = [&](int id) {
       std::mt19937_64 rng(12345 + id);
-      while (next.fetch_add(1) < total) {
+      while (next.fetch_add(1) < total && !(budget > 0 && minutes() >= budget)) {
         Board b = spawn(spawn(0, rng), rng), a;
         int r;
         double score = 0;
         long mv = 0;
-        while (choose(b, depth, a, r)) score += r, mv++, b = spawn(a, rng);
+        while (true) {
+          int e = count_empty(b), d = depth >= 0 ? depth : e <= 2 ? 3 : e <= 7 ? 2 : 1;
+          Board seen = downgrade(b, limit);
+          if (!choose(seen, d, a, r, b)) break;
+          score += r, mv++, b = spawn(a, rng);
+        }
         st.add(score, max_exp(b), mv);
       }
     };
     std::vector<std::thread> pool;
     for (int i = 0; i < threads; i++) pool.emplace_back(worker, i);
     for (auto &t : pool) t.join();
-    std::printf("games %ld depth %d | %s | %.1f min\n", st.games, depth, st.line().c_str(), minutes());
+    std::printf("games %ld depth %d downgrade %d | %s | %.1f min\n", st.games, depth, limit, st.line().c_str(), minutes());
   } else {
     return 2;
   }
